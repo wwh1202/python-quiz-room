@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#efe8d8">
+<title>Python 后端求职刷题作战室</title>
+<!-- 展示字：Anton / Noto Serif SC；正文：Noto Sans SC；等宽：JetBrains Mono。离线时回退到本机 Impact / 宋体 / 微软雅黑 / Consolas -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@700;900&display=swap">
+<link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">战</div>
+      <div>
+        <div class="brand-name">刷题作战室</div>
+        <div class="brand-sub">Python · Git · HTTP</div>
+      </div>
+    </div>
+
+    <nav class="nav" id="nav">
+      <button class="nav-item" data-view="home"><span class="nav-ico">◈</span>总览</button>
+      <button class="nav-item" data-view="practice"><span class="nav-ico">▤</span>题库训练</button>
+      <button class="nav-item" data-view="wrong"><span class="nav-ico">✗</span>错题本<span class="nav-count" id="cntWrong"></span></button>
+      <button class="nav-item" data-view="fav"><span class="nav-ico">★</span>收藏夹<span class="nav-count" id="cntFav"></span></button>
+      <button class="nav-item" data-view="plan"><span class="nav-ico">▦</span>40 天计划</button>
+      <button class="nav-item" data-view="exam"><span class="nav-ico">⏱</span>模拟考</button>
+      <button class="nav-item" data-view="stats"><span class="nav-ico">◔</span>数据统计</button>
+    </nav>
+
+    <div class="side-foot">
+      <div class="ring-wrap">
+        <svg viewBox="0 0 80 80" class="ring">
+          <circle cx="40" cy="40" r="34" class="ring-bg"/>
+          <circle cx="40" cy="40" r="34" class="ring-fg" id="ringFg"/>
+        </svg>
+        <div class="ring-txt"><b id="ringPct">0%</b><span>总进度</span></div>
+      </div>
+      <div class="side-foot-info">
+        <div>已练 <b id="sideDone">0</b> / <span id="sideTotal">1000</span></div>
+        <div class="muted">正确率 <b id="sideAcc">—</b></div>
+      </div>
+    </div>
+    <button class="link-btn reset-btn" data-action="reset-progress">重置学习进度</button>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" id="menuBtn" aria-label="菜单">☰</button>
+      <div class="crumb" id="crumb">总览</div>
+      <div class="top-search">
+        <span class="top-search-ico">⌕</span>
+        <input id="globalSearch" type="search" placeholder="搜索题干 / 知识点，回车开始检索" autocomplete="off">
+      </div>
+    </header>
+    <div class="view" id="view"></div>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+
+<!-- 题库分片：按学习顺序加载（file:// 直接打开也能用） -->
+<script src="data/part-py-01.js"></script>
+<script src="data/part-py-02.js"></script>
+<script src="data/part-py-03.js"></script>
+<script src="data/part-py-04.js"></script>
+<script src="data/part-py-05.js"></script>
+<script src="data/part-py-06.js"></script>
+<script src="data/part-py-07.js"></script>
+<script src="data/part-py-08.js"></script>
+<script src="data/part-py-09.js"></script>
+<script src="data/part-py-10.js"></script>
+<script src="data/part-py-11.js"></script>
+<script src="data/part-py-12.js"></script>
+<script src="data/part-git-01.js"></script>
+<script src="data/part-git-02.js"></script>
+<script src="data/part-git-03.js"></script>
+<script src="data/part-http-01.js"></script>
+<script src="data/part-http-02.js"></script>
+<script src="data/part-http-03.js"></script>
+<script src="data/part-http-04.js"></script>
+<script src="data/part-http-05.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>
