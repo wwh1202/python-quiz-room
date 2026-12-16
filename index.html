@@ -25,6 +25,7 @@
     <nav class="nav" id="nav">
       <button class="nav-item" data-view="home"><span class="nav-ico">◈</span>总览</button>
       <button class="nav-item" data-view="practice"><span class="nav-ico">▤</span>题库训练</button>
+      <button class="nav-item" data-view="docs"><span class="nav-ico">✎</span>学习资料</button>
       <button class="nav-item" data-view="wrong"><span class="nav-ico">✗</span>错题本<span class="nav-count" id="cntWrong"></span></button>
       <button class="nav-item" data-view="fav"><span class="nav-ico">★</span>收藏夹<span class="nav-count" id="cntFav"></span></button>
       <button class="nav-item" data-view="plan"><span class="nav-ico">▦</span>40 天计划</button>
@@ -45,7 +46,7 @@
         <div class="muted">正确率 <b id="sideAcc">—</b></div>
       </div>
     </div>
-    <button class="link-btn reset-btn" data-action="reset-progress">重置学习进度</button>
+    <button class="link-btn reset-btn" data-act="reset-progress">重置学习进度</button>
   </aside>
   <div class="scrim" id="scrim"></div>
 
@@ -62,6 +63,7 @@
   </main>
 </div>
 <div class="toast" id="toast"></div>
+<input type="file" id="importFile" accept=".json,application/json" hidden aria-hidden="true" tabindex="-1">
 
 <!-- 题库分片：按学习顺序加载（file:// 直接打开也能用） -->
 <script src="data/part-py-01.js"></script>
@@ -84,6 +86,7 @@
 <script src="data/part-http-03.js"></script>
 <script src="data/part-http-04.js"></script>
 <script src="data/part-http-05.js"></script>
+<script src="data/docs.js"></script>
 <script src="assets/app.js"></script>
 </body>
 </html>

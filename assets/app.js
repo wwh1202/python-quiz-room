@@ -38,9 +38,60 @@
     return Array.from(map.values()).sort(function (a, b) { return a.day.localeCompare(b.day); });
   })();
 
+  /* ---------------- 学习资料（docs/*.md 编译产物，见 scripts/build_docs.py） ---------------- */
+  const DOCS = (window.LEARNING_DOCS || []);
+  const DOC_TOC = {};
+  DOCS.forEach(function (d) {
+    (d.toc || []).forEach(function (t) { DOC_TOC[d.id + '#' + t.id] = t.text; });
+  });
+  // 40 天计划 -> 当天配套的讲义 / 复习章节（l = 学习文档，r = 复习文档；第一项为卡片默认跳转）
+  const DAY_DOCS = {
+    D01: { l: ['doc-01#d01-s1'], r: ['doc-02#d02-s2'] },
+    D02: { l: ['doc-01#d01-s4'], r: ['doc-02#d02-s2'] },
+    D03: { l: ['doc-01#d01-s8'], r: ['doc-02#d02-s1'] },
+    D04: { l: ['doc-01#d01-s8'], r: ['doc-02#d02-s1'] },
+    D05: { l: ['doc-01#d01-s14'], r: ['doc-02#d02-s1'] },
+    D06: { l: ['doc-01#d01-s16'], r: ['doc-02#d02-s1'] },
+    D07: { l: ['doc-01#d01-s19'], r: ['doc-02#d02-s3'] },
+    D08: { l: ['doc-01#d01-s21'], r: ['doc-02#d02-s3'] },
+    D09: { l: ['doc-01#d01-s22'], r: ['doc-02#d02-s3'] },
+    D10: { l: ['doc-01#d01-s20'], r: ['doc-02#d02-s3'] },
+    D11: { l: ['doc-01#d01-s23'], r: ['doc-02#d02-s1'] },
+    D12: { l: ['doc-01#d01-s23'], r: ['doc-02#d02-s1'] },
+    D13: { l: ['doc-01#d01-s27'], r: ['doc-02#d02-s4'] },
+    D14: { l: ['doc-01#d01-s29'], r: ['doc-02#d02-s4'] },
+    D15: { l: ['doc-01#d01-s30'], r: ['doc-02#d02-s5'] },
+    D16: { l: ['doc-01#d01-s36'], r: ['doc-02#d02-s5'] },
+    D17: { l: ['doc-01#d01-s41'], r: ['doc-02#d02-s9'] },
+    D18: { l: ['doc-01#d01-s42'], r: ['doc-02#d02-s9'] },
+    D19: { l: ['doc-01#d01-s46'], r: ['doc-02#d02-s10'] },
+    D20: { l: ['doc-01#d01-s47'], r: ['doc-02#d02-s10'] },
+    D21: { l: ['doc-01#d01-s24'], r: ['doc-02#d02-s12'] },
+    D22: { l: ['doc-01#d01-s72'], r: ['doc-02#d02-s12'] },
+    D23: { l: ['doc-01#d01-s54'], r: ['doc-02#d02-s1'] },
+    D24: { l: ['doc-01#d01-s56'], r: ['doc-02#d02-s1'] },
+    D25: { l: ['doc-03#d03-s1', 'doc-03#d03-s5'], r: ['doc-04#d04-s1'] },
+    D26: { l: ['doc-03#d03-s5', 'doc-03#d03-s12'], r: ['doc-04#d04-s2'] },
+    D27: { l: ['doc-03#d03-s6'], r: ['doc-04#d04-s2'] },
+    D28: { l: ['doc-03#d03-s9'], r: ['doc-04#d04-s4'] },
+    D29: { l: ['doc-03#d03-s10'], r: ['doc-04#d04-s2'] },
+    D30: { l: ['doc-03#d03-s11'], r: ['doc-04#d04-s4'] },
+    D31: { l: ['doc-05#d05-s1'], r: ['doc-06#d06-s1'] },
+    D32: { l: ['doc-05#d05-s4', 'doc-05#d05-s5'], r: ['doc-06#d06-s2'] },
+    D33: { l: ['doc-05#d05-s8'], r: ['doc-06#d06-s6'] },
+    D34: { l: ['doc-05#d05-s13', 'doc-05#d05-s17'], r: ['doc-06#d06-s7'] },
+    D35: { l: ['doc-05#d05-s16'], r: ['doc-06#d06-s8'] },
+    D36: { l: ['doc-05#d05-s15', 'doc-05#d05-s16'], r: ['doc-06#d06-s8'] },
+    D37: { l: ['doc-05#d05-s21', 'doc-05#d05-s22'], r: ['doc-06#d06-s1'] },
+    D38: { l: ['doc-05#d05-s17', 'doc-05#d05-s21'], r: ['doc-06#d06-s9'] },
+    D39: { l: ['doc-05#d05-s23', 'doc-01#d01-s65'], r: ['doc-02#d02-s11'] },
+    D40: { l: ['doc-01#d01-s69', 'doc-05#d05-s23'], r: ['doc-02#d02-s19'] }
+  };
+
   /* ---------------- 本地存储 ---------------- */
+  // key 保持不变，兼容线上已保存的旧数据；新增 codeDrafts / notes 两个字典，rec.inWrong 表示错题本在列状态
   const LS_KEY = 'pz-progress-v1';
-  let DB = { rec: {}, fav: {}, mock: [] };
+  let DB = { rec: {}, fav: {}, mock: [], codeDrafts: {}, notes: {} };
   try {
     const raw = localStorage.getItem(LS_KEY);
     if (raw) {
@@ -48,10 +99,34 @@
       DB.rec = parsed.rec || {};
       DB.fav = parsed.fav || {};
       DB.mock = parsed.mock || [];
+      DB.codeDrafts = parsed.codeDrafts || {};
+      DB.notes = parsed.notes || {};
     }
   } catch (e) { /* 存储损坏时用空数据 */ }
   function save() {
     try { localStorage.setItem(LS_KEY, JSON.stringify(DB)); } catch (e) { /* ignore */ }
+  }
+  // 输入类内容（草稿 / 笔记）走 300ms 防抖，避免每次按键都序列化整个 DB
+  let saveTimer = null;
+  let saveHints = []; // 同一批防抖里可能有多个输入框（草稿 + 笔记），落盘后统一更新为「已保存」
+  function markHintsSaved() {
+    saveHints.forEach(function (h) { if (h && h.isConnected) h.textContent = '已保存'; });
+    saveHints = [];
+  }
+  function saveSoon(hintEl) {
+    if (hintEl) {
+      hintEl.textContent = '保存中…';
+      if (saveHints.indexOf(hintEl) < 0) saveHints.push(hintEl);
+    }
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(function () {
+      saveTimer = null;
+      save();
+      markHintsSaved();
+    }, 300);
+  }
+  function flushSave() {
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; save(); markHintsSaved(); }
   }
 
   /* ---------------- 应用状态 ---------------- */
@@ -62,9 +137,12 @@
     draft: {},
     revealed: {},
     exam: null,
-    examCfg: { scope: '综合', count: 25, minutes: 20 }
+    examCfg: { scope: '综合', count: 25, minutes: 20 },
+    docId: 'doc-00'
   };
   let examTimer = null;
+  let modalOpen = false;
+  let modalResolver = null;
 
   /* ---------------- 小工具 ---------------- */
   function esc(s) {
@@ -147,14 +225,27 @@
   /* ---------------- 进度统计 ---------------- */
   function getRec(id) { return DB.rec[id] ? DB.rec[id] : null; }
   function isRevealed(q) { return q.type === 'code' || q.type === 'oral' ? (!!S.revealed[q.id] || !!DB.rec[q.id]) : (!!S.revealed[q.id] || !!DB.rec[q.id]); }
+  function inWrong(id) {
+    const r = DB.rec[id];
+    if (!r) return false;
+    // v2：rec.inWrong 表示「是否在错题本」；旧数据没有该字段时按 s === 'w' 兼容
+    if (typeof r.inWrong === 'boolean') return r.inWrong;
+    return r.s === 'w';
+  }
+  function wrongIds() {
+    return Object.keys(DB.rec).filter(function (id) { return QMAP.has(id) && inWrong(id); })
+      .sort(function (a, b) { return (DB.rec[b].t || 0) - (DB.rec[a].t || 0); });
+  }
   function overall() {
-    let done = 0, correct = 0, wrong = 0;
+    let done = 0, correct = 0, wrong = 0, wrongBook = 0;
     Object.keys(DB.rec).forEach(function (id) {
       if (!QMAP.has(id)) return;
       done++;
-      if (DB.rec[id].s === 'c') correct++; else if (DB.rec[id].s === 'w') wrong++;
+      const r = DB.rec[id];
+      if (r.s === 'c') correct++;
+      else if (r.s === 'w') { wrong++; if (inWrong(id)) wrongBook++; }
     });
-    return { total: QUESTIONS.length, done: done, correct: correct, wrong: wrong, graded: correct + wrong, acc: correct + wrong > 0 ? correct / (correct + wrong) : null };
+    return { total: QUESTIONS.length, done: done, correct: correct, wrong: wrong, wrongBook: wrongBook, graded: correct + wrong, acc: correct + wrong > 0 ? correct / (correct + wrong) : null };
   }
   function modStats(mod) {
     const qs = QUESTIONS.filter(function (q) { return q.mod === mod; });
@@ -222,7 +313,7 @@
       b.classList.toggle('active', b.getAttribute('data-view') === S.view);
     });
     const cw = document.getElementById('cntWrong'), cf = document.getElementById('cntFav');
-    if (cw) cw.textContent = st.wrong ? String(st.wrong) : '';
+    if (cw) cw.textContent = st.wrongBook ? String(st.wrongBook) : '';
     if (cf) cf.textContent = Object.keys(DB.fav).length ? String(Object.keys(DB.fav).length) : '';
     const sd = document.getElementById('sideDone'), stt = document.getElementById('sideTotal');
     if (sd) sd.textContent = String(st.done);
@@ -234,7 +325,7 @@
     if (rp) rp.textContent = Math.round(ratio * 100) + '%';
     if (rf) { rf.style.strokeDashoffset = String(RING_C * (1 - ratio)); }
     const crumb = document.getElementById('crumb');
-    if (crumb) crumb.textContent = { home: '总览', practice: '题库训练', wrong: '错题本', fav: '收藏夹', plan: '40 天学习计划', exam: '模拟考', stats: '数据统计' }[S.view] || '总览';
+    if (crumb) crumb.textContent = { home: '总览', practice: '题库训练', docs: '学习资料', wrong: '错题本', fav: '收藏夹', plan: '40 天学习计划', exam: '模拟考', stats: '数据统计' }[S.view] || '总览';
   }
 
   /* ============================================================
@@ -320,7 +411,7 @@
       '<article class="sheet stat v-amber"><div class="sheet-no"><span>NO. 01</span><span class="tag">TOTAL</span></div><span class="k">总题量</span><span class="v">' + totalQ + '<small>题</small></span><span class="s">Python ' + cntPy + ' · Git ' + cntGit + ' · HTTP ' + cntHttp + '</span></article>' +
       '<article class="sheet stat v-blue"><div class="sheet-no"><span>NO. 02</span><span class="tag">DONE</span></div><span class="k">已练题目</span><span class="v">' + st.done + '<small>/ ' + totalQ + '</small></span><span class="s">完成度 ' + fmtPct(st.done, totalQ) + '</span></article>' +
       '<article class="sheet stat v-green"><div class="sheet-no"><span>NO. 03</span><span class="tag">ACCURACY</span></div><span class="k">正确率</span><span class="v">' + (st.acc == null ? '—' : Math.round(st.acc * 100) + '<small>%</small>') + '</span><span class="s">已判分 ' + st.graded + ' 题</span></article>' +
-      '<article class="sheet stat v-red"><div class="sheet-no"><span>NO. 04</span><span class="tag">REVIEW</span></div><span class="k">错题待复盘</span><span class="v">' + st.wrong + '<small>题</small></span><span class="s">收藏 ' + Object.keys(DB.fav).length + ' 题 · 模考 ' + DB.mock.length + ' 次</span></article>' +
+      '<article class="sheet stat v-red"><div class="sheet-no"><span>NO. 04</span><span class="tag">REVIEW</span></div><span class="k">错题待复盘</span><span class="v">' + st.wrongBook + '<small>题</small></span><span class="s">收藏 ' + Object.keys(DB.fav).length + ' 题 · 模考 ' + DB.mock.length + ' 次</span></article>' +
       '</div>';
 
     return '<div class="fade-in">' +
@@ -434,7 +525,12 @@
     if (!auto && rec) {
       self = '<div class="q-actions" style="margin-top:12px"><button class="btn btn-sm" data-act="redo">重新自评</button></div>';
     }
-    return head + body + self + '</div>';
+    let extra = '';
+    if (rec && inWrong(q.id)) {
+      extra = '<div class="fb-actions"><button type="button" class="btn btn-sm btn-primary" data-act="wrong-remove" data-id="' + esc(q.id) + '">✓ 已复习，移出错题本</button>' +
+        '<span class="fb-note">只移出错题本；历史对错、正确率与笔记都会保留</span></div>';
+    }
+    return head + body + self + extra + '</div>';
   }
 
   function renderQuestionCard(q, mode) {
@@ -492,11 +588,25 @@
         '<div class="kbd-hint"><kbd>1</kbd>-<kbd>' + (q.type === 'judge' ? '2' : q.type === 'multi' ? '4' : '4') + '</kbd> 选择 ｜ <kbd>Enter</kbd> 提交 / 下一题 ｜ <kbd>←</kbd> <kbd>→</kbd> 切题</div>';
     }
 
+    // 编程草稿 / 口述提纲：持久化到 DB.codeDrafts，300ms 防抖写入，刷新不丢
+    let draftHtml = '';
+    if (q.type === 'code' || q.type === 'oral') {
+      const dv = DB.codeDrafts[q.id] || '';
+      draftHtml = '<div class="work-box">' +
+        '<div class="work-head"><span class="code-label">' + (q.type === 'code' ? '我的代码草稿 · 自动保存，刷新不丢' : '我的口述提纲 · 自动保存，刷新不丢') + '</span><span class="save-hint">' + (dv ? '已保存' : '自动保存') + '</span></div>' +
+        '<textarea class="work-area" data-work="codeDraft" rows="' + (q.type === 'code' ? 6 : 4) + '" spellcheck="false" autocomplete="off" placeholder="' + (q.type === 'code' ? '先独立写出你的实现或思路，再查看参考答案对照…' : '先写下提纲：结论 → 原理 → 项目例子 → 注意点…') + '">' + esc(dv) + '</textarea></div>';
+    }
+    // 错因 / 笔记：所有题型可用，持久化到 DB.notes，不随「重做本题」清空
+    const nv = DB.notes[q.id] || '';
+    const noteHtml = '<div class="note-box">' +
+      '<div class="work-head"><span class="code-label">我的笔记 / 错因</span><span class="save-hint">' + (nv ? '已保存' : '自动保存') + '</span></div>' +
+      '<textarea class="note-area" data-note="1" rows="2" spellcheck="false" placeholder="记下错因、易混点或面试补充…（自动保存）">' + esc(nv) + '</textarea></div>';
+
     return '<div class="q-card card fade-in">' +
       '<div class="q-head">' + modBadge(q.mod) + '<span class="badge">' + esc(q.topic) + '</span>' + typeBadge(q.type) + levelBadge(q.level) + '<span class="badge">' + esc(q.day || '') + '</span><span class="badge">' + esc(q.id) + '</span>' +
       '<span class="spacer"></span>' +
       '<button type="button" class="icon-btn' + (favOn ? ' fav-on' : '') + '" data-act="fav" title="收藏本题">★</button></div>' +
-      '<p class="q-stem">' + esc(q.stem) + '</p>' + bodyHtml + actions + renderFeedback(q) + '</div>';
+      '<p class="q-stem">' + esc(q.stem) + '</p>' + bodyHtml + draftHtml + actions + renderFeedback(q) + noteHtml + '</div>';
   }
 
   /* ============================================================
@@ -535,10 +645,15 @@
     let sessBar = '';
     if (sess.source !== 'filter') {
       const backView = { day: 'plan', wrong: 'wrong', fav: 'fav', exam: 'exam' }[sess.source] || 'practice';
-      sessBar = '<div class="card card-pad" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px">' +
-        '<div><div style="font-weight:650">' + esc(sess.title) + '</div><div class="muted" style="font-size:12.5px">共 ' + sess.ids.length + ' 题 · 当前第 ' + (sess.ids.length ? sess.pos + 1 : 0) + ' 题</div></div>' +
+      let dayLinks = '';
+      if (sess.source === 'day' && sess.day) {
+        const dls = dayDocLinks(sess.day, true);
+        if (dls) dayLinks = '<div class="sess-docs"><span class="sess-docs-k">今日配套资料</span>' + dls + '</div>';
+      }
+      sessBar = '<div class="card card-pad sess-bar">' +
+        '<div class="sess-bar-row"><div><div style="font-weight:650">' + esc(sess.title) + '</div><div class="muted" style="font-size:12.5px">共 ' + sess.ids.length + ' 题 · 当前第 ' + (sess.ids.length ? sess.pos + 1 : 0) + ' 题</div></div>' +
         '<span style="flex:1"></span>' +
-        '<button class="btn btn-sm" data-act="go" data-view="' + backView + '">返回列表</button>' +
+        '<button class="btn btn-sm" data-act="go" data-view="' + backView + '">返回列表</button></div>' + dayLinks +
         '</div>';
     }
 
@@ -571,39 +686,36 @@
      ============================================================ */
   function renderList(kind) {
     const isWrong = kind === 'wrong';
-    let ids;
-    if (isWrong) {
-      ids = Object.keys(DB.rec).filter(function (id) { return QMAP.has(id) && DB.rec[id].s === 'w'; });
-      ids.sort(function (a, b) { return (DB.rec[b].t || 0) - (DB.rec[a].t || 0); });
-    } else {
-      ids = Object.keys(DB.fav).filter(function (id) { return QMAP.has(id); });
-    }
+    const ids = isWrong ? wrongIds() : Object.keys(DB.fav).filter(function (id) { return QMAP.has(id); });
     const title = isWrong ? '错题本' : '收藏夹';
-    const sub = isWrong ? '做错和自评「还需巩固」的题会自动进入这里，重做答对后移出。' : '你标记了 ★ 的题目会收在这里，方便集中回看核心题。';
+    const sub = isWrong ? '做错和自评「还需巩固」的题自动进入这里；重做答对会自动移出，也可以点「移出」标记已复习（保留历史对错与统计）。' : '你标记了 ★ 的题目会收在这里，方便集中回看核心题。';
 
     let rows = '';
     ids.forEach(function (id) {
       const q = QMAP.get(id);
-      let tail;
+      let tail = '';
+      let side = '';
       if (isWrong) {
         const r = DB.rec[id];
         tail = '<span class="badge b-red" title="上次作答时间">错 ' + esc(timeAgo(r.t || Date.now())) + '</span>';
+        side = '<button type="button" class="btn btn-sm qrow-side" data-act="wrong-remove" data-id="' + esc(id) + '" title="标记已复习并移出错题本">✓ 移出</button>';
       } else {
-        tail = '<button type="button" class="icon-btn fav-on" data-act="fav" data-id="' + esc(id) + '" title="取消收藏">★</button>';
+        side = '<button type="button" class="icon-btn fav-on qrow-side-ico" data-act="fav" data-id="' + esc(id) + '" title="取消收藏">★</button>';
       }
-      rows += '<button type="button" class="qrow" data-act="open-q" data-src="' + (isWrong ? 'wrong' : 'fav') + '" data-id="' + esc(id) + '">' +
+      rows += '<div class="qrow-wrap">' +
+        '<button type="button" class="qrow" data-act="open-q" data-src="' + (isWrong ? 'wrong' : 'fav') + '" data-id="' + esc(id) + '">' +
         '<span class="qrow-main"><span class="qrow-stem">' + esc(q.id) + ' · ' + esc(q.stem) + '</span>' +
-        '<span class="qrow-tags">' + modBadge(q.mod) + '<span class="badge">' + esc(q.topic) + '</span>' + typeBadge(q.type) + levelBadge(q.level) + '</span></span>' + tail + '</button>';
+        '<span class="qrow-tags">' + modBadge(q.mod) + '<span class="badge">' + esc(q.topic) + '</span>' + typeBadge(q.type) + levelBadge(q.level) + '</span></span>' + tail + '</button>' + side + '</div>';
     });
 
     let body;
     if (!ids.length) {
       body = isWrong
-        ? emptyState('✓', '错题本空空如也', isWrong ? '目前没有需要复盘的错题。做错的题、面试口述自评「还需巩固」的题都会自动收进来。' : '', '<button class="btn btn-primary" data-act="go" data-view="practice">去刷题</button>')
+        ? emptyState('✓', '错题本空空如也', '目前没有需要复盘的错题。做错的题、口述题自评「还需巩固」的题都会自动收进来；也可以去「学习资料」按章节复习。', '<button class="btn btn-primary" data-act="go" data-view="practice">去刷题</button>')
         : emptyState('☆', '还没有收藏题目', '刷题时点击题目右上角的 ★，就能把关键题收进收藏夹，随时回看。', '<button class="btn btn-primary" data-act="go" data-view="practice">去刷题</button>');
     } else {
       const toolbar = '<div class="list-toolbar">' +
-        '<span class="muted" style="font-size:13px">共 <b style="color:var(--text)">' + ids.length + '</b> 题</span><span class="spacer"></span>' +
+        '<span class="count-note">共<b>' + ids.length + '</b>题</span><span class="spacer"></span>' +
         (isWrong ? '<button class="btn btn-sm btn-primary" data-act="retry-all">全部重练</button><button class="btn btn-sm btn-danger" data-act="clear-wrong">清空错题本</button>' : '') +
         '</div>';
       body = toolbar + rows;
@@ -623,12 +735,14 @@
       { name: '阶段三 · HTTP / REST / API', range: ['D31', 'D40'], dot: 'blue', desc: '报文 / 方法与状态码 / REST 设计 / 认证缓存 CORS / requests 实战' }
     ];
     let html = '<div class="fade-in">' +
-      '<div class="section-title" style="margin-top:4px"><h2>40 天学习计划</h2><span class="hint">每天 25 题，按 D01 → D40 顺序推进；点击任意一天即可开始或继续</span></div>' +
+      '<div class="section-title" style="margin-top:4px"><h2>40 天学习计划</h2><span class="hint">每天 25 题 + 当天讲义与复习章节，按 D01 → D40 推进</span></div>' +
       '<div class="card plan-summary">' +
       '<span class="ps-item"><b>' + DAYS.length + '</b>天计划</span>' +
       '<span class="ps-item"><b>' + doneDays + '</b>天已完成</span>' +
       '<span class="ps-item"><b>' + overall().done + '</b>/ ' + QUESTIONS.length + ' 题已练</span>' +
       (curDay ? '<span class="ps-item">当前进度：<b class="accent">' + esc(curDay.day) + '</b></span>' : '<span class="ps-item"><b style="color:var(--green)">全部完成</b></span>') +
+      '<span class="ps-spacer"></span>' +
+      (DOCS.length ? '<button type="button" class="btn btn-sm" data-act="open-doc" data-doc="doc-00">12 月执行安排 · 每天 8 小时版 →</button>' : '') +
       '</div>';
 
     phases.forEach(function (ph) {
@@ -641,12 +755,15 @@
         const isToday = curDay && curDay.day === d.day;
         const cls = 'day-card' + (done ? ' done' : '') + (isToday ? ' today' : '');
         const topicShort = d.topics.slice(0, 2).join(' / ') + (d.topics.length > 2 ? ' 等' : '');
-        return '<button type="button" class="' + cls + '" data-act="start-day" data-day="' + esc(d.day) + '">' +
+        return '<div class="' + cls + '">' +
+          '<button type="button" class="day-main" data-act="start-day" data-day="' + esc(d.day) + '">' +
           '<span class="dc-top"><span class="dc-day">' + esc(d.day) + (isToday ? ' · 当前' : '') + '</span><span class="dc-count">' + dp.done + ' / ' + dp.total + '</span></span>' +
           '<span class="dc-topic">' + esc(topicShort) + '</span>' +
           '<span class="dc-tags">' + modBadge(d.mod) + (done ? '<span class="badge b-green">已完成</span>' : '') + '</span>' +
           bar(dp.total ? dp.done * 100 / dp.total : 0, done ? 'green' : '') +
-          '</button>';
+          '</button>' +
+          '<div class="day-links">' + dayDocLinks(d.day, false) + '</div>' +
+          '</div>';
       }).join('') + '</div>';
     });
 
@@ -779,7 +896,7 @@
       '<div class="grid g4">' +
       '<div class="card stat v-blue"><span class="k">已练题目</span><span class="v">' + st.done + '<small>/ ' + totalQ + '</small></span><span class="s">完成度 ' + fmtPct(st.done, totalQ) + '</span></div>' +
       '<div class="card stat v-green"><span class="k">整体正确率</span><span class="v">' + (st.acc == null ? '—' : Math.round(st.acc * 100) + '<small>%</small>') + '</span><span class="s">已判分 ' + st.graded + ' 题</span></div>' +
-      '<div class="card stat v-red"><span class="k">错题数</span><span class="v">' + st.wrong + '<small>题</small></span><span class="s">收藏 ' + Object.keys(DB.fav).length + ' 题</span></div>' +
+      '<div class="card stat v-red"><span class="k">错题本在列</span><span class="v">' + st.wrongBook + '<small>题</small></span><span class="s">历史答错 ' + st.wrong + ' 题 · 收藏 ' + Object.keys(DB.fav).length + ' 题</span></div>' +
       '<div class="card stat v-amber"><span class="k">模考次数 / 最佳</span><span class="v">' + DB.mock.length + '<small>次</small></span><span class="s">最佳正确率 ' + mockBest + '</span></div>' +
       '</div>' +
       '<div class="stats-grid" style="margin-top:16px">' +
@@ -787,7 +904,99 @@
       '<div class="card panel"><h3>题型表现</h3><table class="tbl"><thead><tr><th>题型</th><th class="num">题量</th><th class="num">已练</th><th class="num">正确</th><th class="num">正确率</th></tr></thead><tbody>' + typeRows + '</tbody></table></div>' +
       '</div>' +
       '<div class="card panel" style="margin-top:16px"><h3>薄弱知识点 TOP 10 <span class="sub">· 按正确率从低到高，优先复盘</span></h3>' + weakHtml + '</div>' +
+      '<div class="section-title"><h2>数据与备份</h2><span class="hint">学习记录只保存在本机浏览器；换设备或清缓存前请先导出备份（JSON v2）</span></div>' +
+      '<div class="card panel backup-panel">' +
+      '<div class="backup-col"><h3>导出学习进度</h3><p class="panel-note">导出含作答记录、错题本状态、收藏、模考成绩、编程草稿与笔记的 JSON 文件，带版本号与导出时间。</p>' +
+      '<button type="button" class="btn btn-primary" data-act="export-data">导出备份 JSON</button></div>' +
+      '<div class="backup-col"><h3>导入备份</h3><p class="panel-note">导入前先做字段与类型白名单校验，校验通过并确认后才覆盖当前进度；旧版备份（只有 rec / fav / mock）同样可导入。</p>' +
+      '<button type="button" class="btn" data-act="import-open">选择备份文件…</button></div>' +
+      '<div class="backup-col"><h3>重置全部进度</h3><p class="panel-note">清空全部作答记录、错题本、收藏、模考成绩、草稿与笔记，无法撤销。建议先导出备份。</p>' +
+      '<button type="button" class="btn btn-danger" data-act="reset-progress">重置学习进度</button></div>' +
+      '</div>' +
       '</div>';
+  }
+
+  /* ============================================================
+     渲染：学习资料（docs/*.md 编译产物）
+     ============================================================ */
+  function docById(id) { return DOCS.find(function (d) { return d.id === id; }) || null; }
+  function docRefs(day) {
+    const m = DAY_DOCS[day];
+    if (!m) return [];
+    const out = [];
+    [['l', '讲义'], ['r', '复习']].forEach(function (pair) {
+      (m[pair[0]] || []).forEach(function (ref) {
+        const p = ref.split('#');
+        const text = DOC_TOC[ref] || '';
+        if (text && docById(p[0])) out.push({ doc: p[0], anchor: p[1] || '', kind: pair[1], text: text });
+      });
+    });
+    return out;
+  }
+  // full=false：天卡片上的紧凑入口（讲义 / 复习各一个）；full=true：带章节名的完整入口
+  function dayDocLinks(day, full) {
+    let refs = docRefs(day);
+    if (!refs.length) return '';
+    if (!full) refs = refs.filter(function (r, i) { return refs.findIndex(function (x) { return x.kind === r.kind; }) === i; });
+    return refs.map(function (r) {
+      return '<button type="button" class="doc-link' + (full ? ' doc-link-full' : '') + '" data-act="open-doc" data-doc="' + esc(r.doc) + '" data-anchor="' + esc(r.anchor) + '" title="' + esc(r.kind + '：' + r.text) + '">' +
+        (full ? esc(r.kind) + ' · ' + esc(r.text) + ' →' : esc(r.kind)) + '</button>';
+    }).join('');
+  }
+  function renderDocs() {
+    if (!DOCS.length) {
+      return emptyState('▤', '学习文档尚未生成', '在项目目录运行 <code>python scripts/build_docs.py</code> 生成 data/docs.js 后再刷新页面。', '');
+    }
+    let doc = docById(S.docId) || DOCS[0];
+    S.docId = doc.id;
+    const listHtml = DOCS.map(function (d) {
+      const on = d.id === doc.id;
+      return '<button type="button" class="doc-item' + (on ? ' on' : '') + '" data-act="open-doc" data-doc="' + d.id + '">' +
+        '<span class="doc-no">' + esc(d.no) + '</span>' +
+        '<span class="doc-item-main"><span class="doc-item-title">' + esc(String(d.title).replace(/（.*?）/g, '')) + '</span>' +
+        '<span class="doc-item-meta">' + esc(d.kind + (d.mod ? ' · ' + d.mod : ' · 全程')) + '</span></span></button>';
+    }).join('');
+    const tocHtml = doc.toc.map(function (t) {
+      return '<button type="button" class="doc-toc-item lv-' + t.level + '" data-act="doc-jump" data-anchor="' + esc(t.id) + '">' + esc(t.text) + '</button>';
+    }).join('');
+    const sibling = doc.mod ? DOCS.find(function (d) { return d.mod === doc.mod && d.id !== doc.id; }) : null;
+    const actions = [];
+    if (doc.mod) actions.push('<button type="button" class="btn btn-primary" data-act="doc-practice" data-mod="' + esc(doc.mod) + '">去刷 ' + esc(MOD_LABEL[doc.mod] || doc.mod) + ' 题 →</button>');
+    if (sibling) actions.push('<button type="button" class="btn" data-act="open-doc" data-doc="' + sibling.id + '">' + (sibling.kind === '复习文档' ? '配套复习文档 →' : '配套学习文档 →') + '</button>');
+    if (doc.id === 'doc-00') actions.push('<button type="button" class="btn" data-act="go" data-view="plan">回到 40 天刷题计划 →</button>');
+    const actionsHtml = actions.join('');
+    return '<div class="fade-in docs-view">' +
+      '<aside class="docs-side"><div class="docs-side-head"><div class="code-label">LIBRARY / 学习资料</div><h2>12 月学习文档包</h2><p>先读《执行安排》，再按「学习文档 → 刷题 → 复习文档」循环；40 天计划里每一天的卡片都挂着当天的讲义与复习章节。</p></div>' + listHtml + '</aside>' +
+      '<article class="docs-main card">' +
+      '<header class="doc-head">' +
+      '<div class="doc-tags"><span class="badge b-amber">' + esc(doc.kind) + '</span>' + (doc.mod ? modBadge(doc.mod) : '<span class="badge">全程计划</span>') + '<span class="badge">DOC ' + esc(doc.no) + '</span></div>' +
+      '<h1 class="doc-title">' + esc(doc.title) + '</h1>' +
+      '<div class="doc-meta">' + esc(doc.meta) + '</div>' +
+      (actionsHtml ? '<div class="doc-actions">' + actionsHtml + '</div>' : '') +
+      '</header>' +
+      '<div class="doc-content">' + doc.html + '</div>' +
+      '<footer class="doc-foot"><span class="doc-foot-note">来源：docs/ 目录 · 12 月学习文档修订包（与 PDF/Word 同源 Markdown 编译）</span>' +
+      (actionsHtml ? '<div class="doc-actions">' + actionsHtml + '</div>' : '') + '</footer>' +
+      '</article>' +
+      (tocHtml ? '<aside class="doc-toc"><div class="code-label">ON THIS PAGE / 目录</div><nav class="doc-toc-nav">' + tocHtml + '</nav></aside>' : '') +
+      '</div>';
+  }
+  function openDoc(docId, anchor) {
+    if (!DOCS.length) { toast('尚未生成学习文档，请先运行 scripts/build_docs.py'); return; }
+    S.docId = docId && docById(docId) ? docId : (S.docId || DOCS[0].id);
+    S.view = 'docs';
+    stopExamTimer();
+    closeSidebar();
+    render();
+    window.scrollTo(0, 0);
+    if (anchor) {
+      const el = document.getElementById(anchor);
+      if (el) el.scrollIntoView({ block: 'start' });
+    }
+  }
+  function jumpDocAnchor(anchor) {
+    const el = document.getElementById(anchor);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   /* ============================================================
@@ -800,6 +1009,7 @@
     switch (S.view) {
       case 'home': html = renderHome(); break;
       case 'practice': html = renderPractice(); break;
+      case 'docs': html = renderDocs(); break;
       case 'wrong': html = renderList('wrong'); break;
       case 'fav': html = renderList('fav'); break;
       case 'plan': html = renderPlan(); break;
@@ -872,7 +1082,7 @@
     }
     const ok = isCorrect(q, ua);
     const prev = DB.rec[q.id];
-    DB.rec[q.id] = { s: ok ? 'c' : 'w', a: Array.isArray(ua) ? ua.slice() : ua, t: Date.now() };
+    DB.rec[q.id] = { s: ok ? 'c' : 'w', a: Array.isArray(ua) ? ua.slice() : ua, t: Date.now(), inWrong: !ok };
     S.revealed[q.id] = true;
     save();
     render();
@@ -890,7 +1100,7 @@
   function selfAssess(ok) {
     const q = currentQ();
     if (!q) return;
-    DB.rec[q.id] = { s: ok ? 'c' : 'w', t: Date.now() };
+    DB.rec[q.id] = { s: ok ? 'c' : 'w', t: Date.now(), inWrong: !ok };
     S.revealed[q.id] = true;
     save(); render();
     toast(ok ? '已标记为掌握 ✓' : '已加入错题本，稍后复盘');
@@ -990,7 +1200,7 @@
       const q = QMAP.get(id);
       const ua = ex.draft[id];
       const ok = isCorrect(q, ua);
-      DB.rec[id] = { s: ok ? 'c' : 'w', a: Array.isArray(ua) ? ua.slice() : (ua == null ? '' : ua), t: Date.now() };
+      DB.rec[id] = { s: ok ? 'c' : 'w', a: Array.isArray(ua) ? ua.slice() : (ua == null ? '' : ua), t: Date.now(), inWrong: !ok };
       if (ok) correct++; else wrongIds.push(id);
     });
     const used = Math.min(ex.minutes * 60000, Date.now() - ex.startedAt);
@@ -1016,13 +1226,171 @@
   /* ============================================================
      事件
      ============================================================ */
+  /* ---------------- 页面内确认弹层（替代原生 confirm / alert） ---------------- */
+  function ensureModal() {
+    if (document.getElementById('modalLayer')) return;
+    const layer = document.createElement('div');
+    layer.className = 'modal-layer';
+    layer.id = 'modalLayer';
+    layer.hidden = true;
+    layer.innerHTML = '<div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modalTitle">' +
+      '<div class="modal-kicker">CONFIRM · 请确认</div>' +
+      '<h3 class="modal-title" id="modalTitle"></h3>' +
+      '<p class="modal-msg" id="modalMsg"></p>' +
+      '<div class="modal-actions"><button type="button" class="btn" id="modalCancel">取消</button><button type="button" class="btn btn-primary" id="modalOk">确定</button></div>' +
+      '</div>';
+    document.body.appendChild(layer);
+    layer.addEventListener('click', function (e) { if (e.target === layer) closeModal(false); });
+    document.getElementById('modalCancel').addEventListener('click', function () { closeModal(false); });
+    document.getElementById('modalOk').addEventListener('click', function () { closeModal(true); });
+  }
+  function closeModal(result) {
+    const layer = document.getElementById('modalLayer');
+    if (!layer || layer.hidden) return;
+    layer.hidden = true;
+    modalOpen = false;
+    const r = modalResolver;
+    modalResolver = null;
+    if (r) r(result);
+  }
+  function askModal(opts) {
+    ensureModal();
+    return new Promise(function (resolve) {
+      const layer = document.getElementById('modalLayer');
+      document.getElementById('modalTitle').textContent = opts.title || '请确认';
+      document.getElementById('modalMsg').textContent = opts.message || '';
+      const ok = document.getElementById('modalOk');
+      const cancel = document.getElementById('modalCancel');
+      ok.textContent = opts.okText || '确定';
+      cancel.textContent = opts.cancelText || '取消';
+      cancel.style.display = opts.alert ? 'none' : '';
+      ok.className = 'btn ' + (opts.danger ? 'btn-danger-solid' : 'btn-primary');
+      layer.hidden = false;
+      modalOpen = true;
+      modalResolver = resolve;
+      // 危险操作默认聚焦「取消」，避免误按回车直接确认；普通确认默认聚焦「确定」
+      (opts.danger || !opts.alert ? cancel : ok).focus();
+    });
+  }
+  function askConfirm(opts) { return askModal(Object.assign({}, opts, { alert: false })); }
+  function askAlert(opts) { return askModal(Object.assign({}, opts, { alert: true, okText: opts.okText || '知道了' })); }
+
+  /* ---------------- 导出 / 导入（JSON v2） ---------------- */
+  function pad2(n) { return String(n).padStart(2, '0'); }
+  function exportData() {
+    const now = new Date();
+    const payload = {
+      version: 2,
+      app: 'python-quiz-room',
+      exportedAt: now.toISOString(),
+      data: { rec: DB.rec, fav: DB.fav, mock: DB.mock, codeDrafts: DB.codeDrafts, notes: DB.notes }
+    };
+    const name = 'python-quiz-room-backup-' + now.getFullYear() + pad2(now.getMonth() + 1) + pad2(now.getDate()) + '-' + pad2(now.getHours()) + pad2(now.getMinutes()) + '.json';
+    try {
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = name; a.style.display = 'none';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+      toast('已导出备份：' + name);
+    } catch (e) { toast('导出失败：' + e.message); }
+  }
+  // 校验并清洗备份数据：字段白名单 + 类型校验；未知题目、未知字段一律丢弃
+  function sanitizeImport(obj) {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { error: '文件内容不是一个 JSON 对象。' };
+    const keys = ['rec', 'fav', 'mock', 'codeDrafts', 'notes'];
+    let src = obj;
+    if (obj.data && typeof obj.data === 'object' && !Array.isArray(obj.data) && keys.some(function (k) { return k in obj.data; })) src = obj.data;
+    if (!keys.some(function (k) { return k in src; })) return { error: '缺少 rec / fav / mock / codeDrafts / notes 字段，这不是本项目的备份文件。' };
+    const out = { rec: {}, fav: {}, mock: [], codeDrafts: {}, notes: {} };
+    let skipped = 0;
+    if (src.rec && typeof src.rec === 'object' && !Array.isArray(src.rec)) {
+      Object.keys(src.rec).forEach(function (id) {
+        if (!QMAP.has(id)) { skipped++; return; }
+        const r = src.rec[id];
+        if (!r || typeof r !== 'object' || (r.s !== 'c' && r.s !== 'w')) { skipped++; return; }
+        const item = { s: r.s, t: (typeof r.t === 'number' && isFinite(r.t) && r.t > 0) ? r.t : Date.now() };
+        if (typeof r.a === 'string') item.a = r.a;
+        else if (Array.isArray(r.a) && r.a.length <= 8 && r.a.every(function (x) { return typeof x === 'string'; })) item.a = r.a.slice(0, 8);
+        else item.a = '';
+        item.inWrong = typeof r.inWrong === 'boolean' ? r.inWrong : (r.s === 'w');
+        out.rec[id] = item;
+      });
+    }
+    if (src.fav && typeof src.fav === 'object' && !Array.isArray(src.fav)) {
+      Object.keys(src.fav).forEach(function (id) { if (QMAP.has(id) && src.fav[id]) out.fav[id] = 1; });
+    }
+    if (Array.isArray(src.mock)) {
+      src.mock.slice(-30).forEach(function (m) {
+        if (!m || typeof m !== 'object') return;
+        if (typeof m.correct !== 'number' || typeof m.total !== 'number' || !isFinite(m.correct) || !isFinite(m.total) || m.total <= 0) return;
+        const total = Math.round(m.total);
+        out.mock.push({
+          ts: (typeof m.ts === 'number' && isFinite(m.ts) && m.ts > 0) ? m.ts : Date.now(),
+          scope: typeof m.scope === 'string' ? m.scope.slice(0, 20) : '综合',
+          correct: Math.max(0, Math.min(total, Math.round(m.correct))),
+          total: total,
+          used: (typeof m.used === 'number' && isFinite(m.used) && m.used >= 0) ? m.used : 0
+        });
+      });
+    }
+    if (src.codeDrafts && typeof src.codeDrafts === 'object' && !Array.isArray(src.codeDrafts)) {
+      Object.keys(src.codeDrafts).forEach(function (id) {
+        if (QMAP.has(id) && typeof src.codeDrafts[id] === 'string' && src.codeDrafts[id].trim()) out.codeDrafts[id] = src.codeDrafts[id].slice(0, 20000);
+      });
+    }
+    if (src.notes && typeof src.notes === 'object' && !Array.isArray(src.notes)) {
+      Object.keys(src.notes).forEach(function (id) {
+        if (QMAP.has(id) && typeof src.notes[id] === 'string' && src.notes[id].trim()) out.notes[id] = src.notes[id].slice(0, 4000);
+      });
+    }
+    const counts = {
+      rec: Object.keys(out.rec).length, fav: Object.keys(out.fav).length, mock: out.mock.length,
+      drafts: Object.keys(out.codeDrafts).length, notes: Object.keys(out.notes).length, skipped: skipped
+    };
+    if (counts.rec + counts.fav + counts.mock + counts.drafts + counts.notes === 0) {
+      return { error: '备份文件中没有可导入的有效记录（题目 ID 不存在或字段不合法）。' };
+    }
+    return { data: out, counts: counts };
+  }
+  function handleImportFile(file) {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) { askAlert({ title: '文件过大', message: '备份文件超过 5MB，已拒绝导入。' }); return; }
+    const reader = new FileReader();
+    reader.onerror = function () { askAlert({ title: '读取失败', message: '无法读取该文件，请重试。' }); };
+    reader.onload = function () {
+      let parsed;
+      try { parsed = JSON.parse(String(reader.result || '')); }
+      catch (e) { askAlert({ title: '无法解析 JSON', message: '文件内容不是合法的 JSON：' + e.message }); return; }
+      const res = sanitizeImport(parsed);
+      if (res.error) { askAlert({ title: '备份文件无效', message: res.error }); return; }
+      const c = res.counts;
+      const msg = '将恢复：作答记录 ' + c.rec + ' 题 · 收藏 ' + c.fav + ' 题 · 模考 ' + c.mock + ' 次 · 编程草稿 ' + c.drafts + ' 条 · 笔记 ' + c.notes + ' 条' +
+        (c.skipped ? '；另有 ' + c.skipped + ' 条未知或无效记录将被忽略' : '') + '。\n\n导入会覆盖当前浏览器里的学习进度，且无法撤销。建议先把当前进度导出备份。';
+      askConfirm({ title: '导入备份并覆盖当前进度？', message: msg, okText: '覆盖并导入', danger: true }).then(function (ok) {
+        if (!ok) return;
+        flushSave();
+        DB = { rec: res.data.rec, fav: res.data.fav, mock: res.data.mock, codeDrafts: res.data.codeDrafts, notes: res.data.notes };
+        save();
+        S.draft = {}; S.revealed = {}; S.session = null;
+        S.exam = { phase: 'setup' }; stopExamTimer();
+        S.view = 'stats';
+        render();
+        window.scrollTo(0, 0);
+        toast('导入成功：已恢复 ' + c.rec + ' 题作答记录');
+      });
+    };
+    reader.readAsText(file, 'utf-8');
+  }
+
   function closeSidebar() {
     const sb = document.getElementById('sidebar'), sc = document.getElementById('scrim');
     if (sb) sb.classList.remove('open');
     if (sc) sc.classList.remove('show');
   }
 
-  function onClick(e) {
+  async function onClick(e) {
     const navBtn = e.target.closest('#nav .nav-item');
     if (navBtn) { go(navBtn.getAttribute('data-view')); return; }
     const el = e.target.closest('[data-act]');
@@ -1076,8 +1444,7 @@
         const id = el.getAttribute('data-id');
         const src = el.getAttribute('data-src');
         if (src === 'wrong') {
-          const ids = Object.keys(DB.rec).filter(function (x) { return QMAP.has(x) && DB.rec[x].s === 'w'; });
-          ids.sort(function (a, b) { return (DB.rec[b].t || 0) - (DB.rec[a].t || 0); });
+          const ids = wrongIds();
           openFromList(ids, id, 'wrong', '错题重练');
         } else {
           const ids = Object.keys(DB.fav).filter(function (x) { return QMAP.has(x); });
@@ -1086,27 +1453,38 @@
         break;
       }
       case 'retry-all': {
-        const ids = Object.keys(DB.rec).filter(function (x) { return QMAP.has(x) && DB.rec[x].s === 'w'; });
-        ids.sort(function (a, b) { return (DB.rec[b].t || 0) - (DB.rec[a].t || 0); });
+        const ids = wrongIds();
         if (ids.length) openFromList(ids, ids[0], 'wrong', '错题重练');
         break;
       }
-      case 'clear-wrong':
-        if (window.confirm('确定清空错题本吗？这会移除所有错题记录（已练题数和正确率统计也会相应变化）。')) {
-          Object.keys(DB.rec).forEach(function (id) { if (DB.rec[id].s === 'w') delete DB.rec[id]; });
-          save(); render(); toast('错题本已清空');
-        }
+      case 'clear-wrong': {
+        const ids = wrongIds();
+        const ok = await askConfirm({
+          title: '清空错题本？',
+          message: '错题本里 ' + ids.length + ' 道题会全部标记为已复习并移出。历史作答、正确率统计、收藏、草稿与笔记都不受影响；以后再答错会重新进入错题本。',
+          okText: '清空错题本', danger: true
+        });
+        if (!ok) break;
+        ids.forEach(function (id) { if (DB.rec[id]) DB.rec[id].inWrong = false; });
+        flushSave(); save(); render(); toast('错题本已清空，历史作答保留');
         break;
-      case 'reset-progress':
-        if (window.confirm('确定重置全部学习进度吗？已练题数、错题本、收藏、模考成绩都会被清空，且无法恢复。')) {
-          DB = { rec: {}, fav: {}, mock: [] };
-          save();
-          S.session = null; S.draft = {}; S.revealed = {}; S.exam = null;
-          S.filter = { mod: '全部', topic: '全部', type: '全部', level: '全部', status: '全部', q: '' };
-          toast('学习进度已重置');
-          render();
-        }
+      }
+      case 'reset-progress': {
+        const ok = await askConfirm({
+          title: '重置全部学习进度？',
+          message: '已练记录、错题本、收藏、模考成绩、编程草稿与笔记都会清空，且无法恢复。如果只是想清空错题本，请用错题本页的「清空错题本」。',
+          okText: '全部重置', danger: true
+        });
+        if (!ok) break;
+        if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+        DB = { rec: {}, fav: {}, mock: [], codeDrafts: {}, notes: {} };
+        save();
+        S.session = null; S.draft = {}; S.revealed = {}; S.exam = { phase: 'setup' }; stopExamTimer();
+        S.filter = { mod: '全部', topic: '全部', type: '全部', level: '全部', status: '全部', q: '' };
+        toast('学习进度已重置');
+        render();
         break;
+      }
       case 'exam-cfg': {
         const key = el.getAttribute('data-key'), raw = el.getAttribute('data-val');
         S.examCfg[key] = key === 'scope' ? raw : Number(raw);
@@ -1118,7 +1496,14 @@
         const ex = S.exam;
         if (!ex) break;
         const unanswered = ex.ids.filter(function (id) { const d = ex.draft[id]; return d == null || d === '' || (Array.isArray(d) && d.length === 0); }).length;
-        if (unanswered > 0 && !window.confirm('还有 ' + unanswered + ' 题未作答，未作答按错误计分。确定交卷吗？')) break;
+        if (unanswered > 0) {
+          const ok = await askConfirm({
+            title: '还有 ' + unanswered + ' 题未作答',
+            message: '未作答的题目按错误计分，交卷后会立即出分并写入学习记录。确定现在交卷吗？',
+            okText: '确定交卷', cancelText: '再检查一下', danger: true
+          });
+          if (!ok) break;
+        }
         submitExam(false);
         break;
       }
@@ -1138,6 +1523,37 @@
       case 'exam-review': {
         const res = S.exam && S.exam.result;
         if (res && res.wrongIds.length) openFromList(res.wrongIds, res.wrongIds[0], 'wrong', '模拟考错题复盘');
+        break;
+      }
+      case 'wrong-remove': {
+        let id = el.getAttribute('data-id');
+        if (!id) { const q = currentQ(); if (q) id = q.id; }
+        if (!id || !DB.rec[id]) break;
+        DB.rec[id].inWrong = false;
+        flushSave(); save(); render();
+        toast('已移出错题本，历史作答与统计保留');
+        break;
+      }
+      case 'open-doc':
+        openDoc(el.getAttribute('data-doc'), el.getAttribute('data-anchor') || '');
+        break;
+      case 'doc-jump':
+        jumpDocAnchor(el.getAttribute('data-anchor'));
+        break;
+      case 'doc-practice': {
+        const mod = el.getAttribute('data-mod');
+        S.filter = { mod: mod && MOD_LABEL[mod] ? mod : '全部', topic: '全部', type: '全部', level: '全部', status: '全部', q: '' };
+        S.session = null;
+        go('practice');
+        break;
+      }
+      case 'export-data':
+        flushSave();
+        exportData();
+        break;
+      case 'import-open': {
+        const inp = document.getElementById('importFile');
+        if (inp) inp.click();
         break;
       }
       default: break;
@@ -1165,6 +1581,26 @@
   function onInput(e) {
     const t = e.target;
     if (!t || !t.getAttribute) return;
+    // 编程草稿 / 口述提纲：写入 DB.codeDrafts，300ms 防抖落盘
+    if (t.getAttribute('data-work') === 'codeDraft') {
+      const qd = currentQ();
+      if (qd && (qd.type === 'code' || qd.type === 'oral') && S.view === 'practice') {
+        DB.codeDrafts[qd.id] = t.value;
+        const wbox = t.closest('.work-box');
+        saveSoon(wbox ? wbox.querySelector('.save-hint') : null);
+      }
+      return;
+    }
+    // 笔记 / 错因：写入 DB.notes，300ms 防抖落盘
+    if (t.hasAttribute('data-note')) {
+      const qn = currentQ();
+      if (qn && S.view === 'practice') {
+        if (t.value.trim()) DB.notes[qn.id] = t.value; else delete DB.notes[qn.id];
+        const nbox = t.closest('.note-box');
+        saveSoon(nbox ? nbox.querySelector('.save-hint') : null);
+      }
+      return;
+    }
     const blankIdx = t.getAttribute('data-blank');
     if (!blankIdx) return;
     const q = currentQ();
@@ -1178,10 +1614,16 @@
   }
 
   function onKeydown(e) {
+    // 弹层打开时：只响应 Esc 取消；Enter 交给聚焦的按钮原生触发，避免误确认或穿透到题卡快捷键
+    if (modalOpen) {
+      if (e.key === 'Escape') { e.preventDefault(); closeModal(false); }
+      return;
+    }
     const t = e.target;
     const tag = t && t.tagName ? t.tagName : '';
     const isTyping = /INPUT|TEXTAREA|SELECT/.test(tag);
     if (isTyping) {
+      // 在输入框 / 草稿 textarea / 笔记 textarea 里打字时，自动跳过 1-4 选项、Enter 提交、←/→ 翻题、/ 搜索等快捷键
       if (e.key === 'Enter' && t && t.getAttribute && t.getAttribute('data-blank') != null) {
         e.preventDefault();
         if (S.view === 'exam') { examNav(1); } else submitPractice();
@@ -1256,6 +1698,17 @@
     document.addEventListener('change', onChange);
     document.addEventListener('input', onInput);
     document.addEventListener('keydown', onKeydown);
+
+    const imp = document.getElementById('importFile');
+    if (imp) imp.addEventListener('change', function () {
+      const f = imp.files && imp.files[0];
+      imp.value = ''; // 允许连续导入同一个文件
+      if (f) handleImportFile(f);
+    });
+    // 离开页面前把 300ms 防抖里还没落盘的草稿/笔记写进 localStorage
+    window.addEventListener('pagehide', flushSave);
+    window.addEventListener('beforeunload', flushSave);
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') flushSave(); });
 
     if (!QUESTIONS.length) {
       const view = document.getElementById('view');
