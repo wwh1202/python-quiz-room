@@ -100,10 +100,124 @@
     return DB.tutorial;
   }
 
+  /* ---------------- 每日学习任务与主动推进系统（data/plan.js，见 scripts/build_plan.py） ---------------- */
+  const PLAN = window.LEARNING_PLAN || { version: 0, meta: {}, schedule: [], reviewIntervals: [], phases: [], days: [], tasks: {}, interviews: {}, followups: {}, units: {}, tutorialExtras: {} };
+  const PLAN_DAYS = PLAN.days || [];
+  const PLAN_TASKS = PLAN.tasks || {};
+  const PLAN_IV = PLAN.interviews || {};
+  const PLAN_UNITS = PLAN.units || {};
+  function coachDateKey(d) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function coachState() {
+    if (!DB.coach || typeof DB.coach !== 'object') DB.coach = { startDate: '', checks: {}, quizzes: {}, done: {}, failed: {} };
+    const c = DB.coach;
+    ['checks', 'quizzes', 'done', 'failed'].forEach(function (k) {
+      if (!c[k] || typeof c[k] !== 'object' || Array.isArray(c[k])) c[k] = {};
+    });
+    if (typeof c.startDate !== 'string') c.startDate = '';
+    if (!c.startDate) c.startDate = (PLAN.meta && PLAN.meta.startDate) || coachDateKey(new Date());
+    return c;
+  }
+  function coachDayIndex() {
+    if (!PLAN_DAYS.length) return 0;
+    const st = coachState();
+    const a = Date.parse(st.startDate + 'T00:00:00');
+    const b = Date.parse(coachDateKey(new Date()) + 'T00:00:00');
+    let idx = (isFinite(a) && isFinite(b)) ? Math.round((b - a) / 86400000) : 0;
+    return clamp(idx, 0, PLAN_DAYS.length - 1);
+  }
+  function coachDay(i) { return PLAN_DAYS[clamp(i, 0, PLAN_DAYS.length - 1)] || null; }
+  function coachTaskState(t) {
+    const st = coachState();
+    if (st.failed[t.id]) return 'failed';
+    if (st.done[t.id]) return 'done';
+    const ck = st.checks[t.id] || {};
+    const has = t.checks.some(function (c) { return ck[c.id]; }) || !!st.quizzes[t.id];
+    return has ? 'doing' : 'todo';
+  }
+  function coachQuizOk(t) { return !t.quiz || coachState().quizzes[t.id] === t.quiz.answer; }
+  function coachCanComplete(t) {
+    const ck = coachState().checks[t.id] || {};
+    return t.checks.every(function (c) { return ck[c.id]; }) && coachQuizOk(t);
+  }
+  function coachTaskProgress(t) {
+    const ck = coachState().checks[t.id] || {};
+    const n = t.checks.filter(function (c) { return ck[c.id]; }).length;
+    return Math.round(n * 100 / Math.max(1, t.checks.length));
+  }
+  function coachDayStats(d) {
+    const st = coachState();
+    let done = 0, failed = 0;
+    (d.tasks || []).forEach(function (id) {
+      const t = PLAN_TASKS[id];
+      if (!t) return;
+      if (st.done[id]) done++;
+      else if (st.failed[id]) failed++;
+    });
+    return { done: done, failed: failed, total: (d.tasks || []).length, pct: (d.tasks || []).length ? Math.round(done * 100 / d.tasks.length) : 0 };
+  }
+  function coachCodeHtml(text) {
+    return '<div class="doc-code"><div class="doc-code-bar"><span>python</span>' +
+      '<button type="button" class="code-copy" data-act="copy-code">复制</button></div>' +
+      '<pre class="pre"><code>' + esc(text) + '</code></pre></div>';
+  }
+  // 答案引用 -> 完整 HTML（默认折叠展示）
+  function coachAnswerHtml(a) {
+    if (!a) return '';
+    if (a.html) return a.html;
+    if (a.ref === 'tut') {
+      const ex = (PLAN.tutorialExtras || {})[a.chapter] || {};
+      return ex[a.part] || '';
+    }
+    if (a.ref === 'tut-iv') {
+      const ex = (PLAN.tutorialExtras || {})[a.chapter] || {};
+      let h = '<p>来源：教程章节「' + esc(ex.title || '') + '」，以下为已有完整标准答案，展开后逐条对照。</p>';
+      (ex.items || []).slice(0, 2).forEach(function (it) {
+        h += '<h4>' + esc(it.q) + '</h4>' + (it.answerHtml || '') + (it.keywordsHtml || '');
+      });
+      return h;
+    }
+    if (a.ref === 'dictation') {
+      const u = PLAN_UNITS[a.unit];
+      return u ? coachCodeHtml(u.dictation.answer) : '';
+    }
+    if (a.ref === 'iv') {
+      const iv = PLAN_IV[a.id];
+      if (!iv) return '';
+      let h = '<h4>' + esc(iv.q) + '</h4>';
+      h += '<p><b>标准口述答案：</b>' + esc(iv.answer) + '</p>';
+      h += '<p><b>必背关键词：</b>' + esc((iv.keywords || []).join('、')) + '</p>';
+      h += '<p><b>通俗解释：</b>' + esc(iv.plain) + '</p>';
+      h += '<p><b>代码 / 项目示例：</b>' + esc(iv.example) + '</p>';
+      h += '<p><b>面试评分标准：</b>' + esc((iv.rubric || []).join('；')) + '</p>';
+      h += '<p><b>追问及标准答案：</b></p><ul>';
+      (iv.fuIds || []).forEach(function (fid) {
+        const f = (PLAN.followups || {})[fid];
+        if (f) h += '<li><b>追问：' + esc(f.q) + '</b><br>答案：' + esc(f.a) + '</li>';
+      });
+      h += '</ul>';
+      return h;
+    }
+    return '';
+  }
+  // 落后重排：过去日期里未完成 / 未通过的任务顺延到今天，由系统决定，不交给学习者自己调整
+  function coachOverdueTasks(idx) {
+    const st = coachState();
+    const out = [];
+    for (let i = 0; i < idx && i < PLAN_DAYS.length; i++) {
+      (PLAN_DAYS[i].tasks || []).forEach(function (id) {
+        const t = PLAN_TASKS[id];
+        if (t && !st.done[id]) out.push({ task: t, from: PLAN_DAYS[i] });
+      });
+    }
+    return out.slice(0, 12);
+  }
+
   /* ---------------- 本地存储 ---------------- */
   // key 保持不变，兼容线上已保存的旧数据；新增 codeDrafts / notes 两个字典，rec.inWrong 表示错题本在列状态
   const LS_KEY = 'pz-progress-v1';
-  let DB = { rec: {}, fav: {}, mock: [], codeDrafts: {}, notes: {}, tutorial: { last: '', done: {}, review: {} } };
+  let DB = { rec: {}, fav: {}, mock: [], codeDrafts: {}, notes: {}, tutorial: { last: '', done: {}, review: {} }, coach: { startDate: '', checks: {}, quizzes: {}, done: {}, failed: {} } };
   try {
     const raw = localStorage.getItem(LS_KEY);
     if (raw) {
@@ -118,6 +232,14 @@
         last: typeof tRaw.last === 'string' ? tRaw.last : '',
         done: (tRaw.done && typeof tRaw.done === 'object' && !Array.isArray(tRaw.done)) ? tRaw.done : {},
         review: (tRaw.review && typeof tRaw.review === 'object' && !Array.isArray(tRaw.review)) ? tRaw.review : {}
+      };
+      const cRaw = parsed.coach && typeof parsed.coach === 'object' && !Array.isArray(parsed.coach) ? parsed.coach : {};
+      DB.coach = {
+        startDate: typeof cRaw.startDate === 'string' ? cRaw.startDate : '',
+        checks: (cRaw.checks && typeof cRaw.checks === 'object' && !Array.isArray(cRaw.checks)) ? cRaw.checks : {},
+        quizzes: (cRaw.quizzes && typeof cRaw.quizzes === 'object' && !Array.isArray(cRaw.quizzes)) ? cRaw.quizzes : {},
+        done: (cRaw.done && typeof cRaw.done === 'object' && !Array.isArray(cRaw.done)) ? cRaw.done : {},
+        failed: (cRaw.failed && typeof cRaw.failed === 'object' && !Array.isArray(cRaw.failed)) ? cRaw.failed : {}
       };
     }
   } catch (e) { /* 存储损坏时用空数据 */ }
@@ -158,7 +280,10 @@
     examCfg: { scope: '综合', count: 25, minutes: 20 },
     docId: 'doc-00',
     tutId: '',
-    tutDaily: false
+    tutDaily: false,
+    coachDay: 0,
+    coachFocus: '',
+    coachReport: false
   };
   let examTimer = null;
   let modalOpen = false;
@@ -346,7 +471,7 @@
     if (rp) rp.textContent = Math.round(ratio * 100) + '%';
     if (rf) { rf.style.strokeDashoffset = String(RING_C * (1 - ratio)); }
     const crumb = document.getElementById('crumb');
-    if (crumb) crumb.textContent = { home: '总览', practice: '题库训练', tutorial: '学习资料', docs: '12 月文档包', wrong: '错题本', fav: '收藏夹', plan: '40 天学习计划', exam: '模拟考', stats: '数据统计' }[S.view] || '总览';
+    if (crumb) crumb.textContent = { home: '总览', coach: '今日学习', practice: '题库训练', tutorial: '学习资料', docs: '12 月文档包', wrong: '错题本', fav: '收藏夹', plan: '40 天学习计划', exam: '模拟考', stats: '数据统计' }[S.view] || '总览';
   }
 
   /* ============================================================
@@ -405,7 +530,7 @@
       '<span class="chip"><b>' + DAYS.length + '</b> 天学习计划</span>' +
       '</div>' +
       '<div class="hero-actions">' +
-      (today ? '<button class="btn btn-primary" data-act="start-day" data-day="' + esc(today.day) + '">开始今日任务</button>' : '') +
+      '<button class="btn btn-primary" data-act="coach-start">开始今日学习</button>' +
       '<button class="btn" data-act="go" data-view="practice">自由刷题</button>' +
       '<button class="btn btn-ghost" data-act="go" data-view="exam">模拟考</button>' +
       '</div>' +
@@ -437,7 +562,9 @@
 
     return '<div class="fade-in">' +
       heroHtml + tickerHtml + statsHtml +
-      '<div class="section-title"><h2>今日任务</h2><span class="hint">按 ' + DAYS.length + ' 天计划顺序推进，每天 25 题</span></div>' +
+      '<div class="section-title"><h2>今日学习任务</h2><span class="hint">学习规划、任务拆分、进度推进与复习安排由系统负责，你只负责执行与反馈</span></div>' +
+      coachTodayCard() +
+      '<div class="section-title"><h2>题库训练 · 今日任务</h2><span class="hint">按 ' + DAYS.length + ' 天计划顺序推进，每天 25 题（原有功能保留）</span></div>' +
       todayHtml +
       '<div class="section-title"><h2>模块进度</h2><span class="hint">先 Python，再 Git，最后 HTTP</span></div>' +
       '<div class="grid g3">' + modCards + '</div>' +
@@ -1316,6 +1443,269 @@
   }
 
   /* ============================================================
+     渲染：今日学习任务与主动推进系统（data/plan.js）
+     ============================================================ */
+  const COACH_STATE_LABEL = { todo: '未开始', doing: '学习中', done: '已完成', failed: '未通过，需要补强' };
+  const COACH_GAP_LABEL = { 0: '当天复习', 1: '1 天后', 3: '3 天后', 7: '7 天后', 14: '14 天后', 30: '30 天后' };
+
+  function coachAnswerBlock(a) {
+    const body = coachAnswerHtml(a);
+    if (!body) return '';
+    return '<details class="qa-ans coach-ans"><summary><span>' + esc(a.label || '查看标准答案') + '</span></summary>' +
+      '<div class="qa-ans-body coach-rich">' + body + '</div></details>';
+  }
+  function coachCheckHtml(t) {
+    const st = coachState();
+    const ck = st.checks[t.id] || {};
+    return '<div class="coach-checks">' + t.checks.map(function (c) {
+      const on = !!ck[c.id];
+      return '<button type="button" class="coach-check' + (on ? ' on' : '') + '" data-act="coach-check" data-task="' + esc(t.id) + '" data-check="' + esc(c.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+        '<span class="coach-box" aria-hidden="true">' + (on ? '✓' : '') + '</span><span>' + esc(c.label) + '</span></button>';
+    }).join('') + '</div>';
+  }
+  function coachQuizHtml(t) {
+    if (!t.quiz) return '';
+    const st = coachState();
+    const picked = st.quizzes[t.id] || '';
+    const ok = picked === t.quiz.answer;
+    let h = '<div class="coach-quiz"><div class="coach-quiz-q">' + esc(t.quiz.q) + '</div><div class="coach-quiz-opts">';
+    t.quiz.options.forEach(function (o, i) {
+      const v = letterOf(i);
+      const cls = 'coach-quiz-opt' + (picked === v ? (ok ? ' right' : ' wrong') : '');
+      h += '<button type="button" class="' + cls + '" data-act="coach-quiz" data-task="' + esc(t.id) + '" data-val="' + v + '"><b>' + v + '</b><span>' + esc(o) + '</span></button>';
+    });
+    h += '</div>';
+    if (picked && !ok) h += '<p class="coach-quiz-tip bad">答错了：' + esc(t.quiz.explain) + ' 系统已把本题标记为「未通过，需要补强」并安排补强任务。</p>';
+    else if (picked && ok) h += '<p class="coach-quiz-tip ok">✓ 回答正确。' + esc(t.quiz.explain) + '</p>';
+    else h += '<p class="coach-quiz-tip">检测题答对才算通过本题（答错自动进入补强）。</p>';
+    return h + '</div>';
+  }
+  function coachRemediationHtml(t) {
+    const u = PLAN_UNITS[t.unitId] || PLAN_UNITS[t.reviewFor];
+    const r = u && u.remediation;
+    if (!r) return '';
+    return '<div class="coach-remedy"><div class="coach-remedy-h">↻ 系统安排的补强任务（未通过检测后自动出现）</div>' +
+      '<ol class="coach-remedy-list"><li><b>补充讲解：</b>' + esc(r.review) + '</li>' +
+      '<li><b>追加练习：</b>' + esc(r.drill) + '</li>' +
+      '<li><b>重新检测：</b>' + esc(r.check) + '</li></ol>' +
+      '<button type="button" class="btn btn-sm" data-act="coach-retry" data-task="' + esc(t.id) + '">已补强，重新检测 →</button></div>';
+  }
+  function coachTaskCard(t, focus) {
+    const st = coachState();
+    const state = coachTaskState(t);
+    const can = coachCanComplete(t);
+    const pct = coachTaskProgress(t);
+    const gap = t.kind === 'review' ? (COACH_GAP_LABEL[t.interval] || '专项复习') : '';
+    const badge = '<span class="coach-state s-' + state + '">' + COACH_STATE_LABEL[state] + '</span>';
+    let h = '<article class="coach-task' + (focus ? ' focus' : '') + (state === 'done' ? ' is-done' : '') + (state === 'failed' ? ' is-failed' : '') + '" id="task-' + esc(t.id) + '">' +
+      '<div class="coach-task-head"><span class="coach-task-no">任务 ' + t.no + '</span>' + badge +
+      (gap ? '<span class="coach-gap">' + esc(gap) + '</span>' : '') +
+      '<span class="coach-task-slot">' + esc(t.slot) + ' · ' + t.minutes + ' 分钟</span></div>' +
+      '<h3 class="coach-task-title">' + esc(t.title) + '</h3>' +
+      '<p class="coach-task-detail">' + esc(t.detail) + '</p>';
+    if (t.points && t.points.length) {
+      h += '<div class="coach-task-points"><div class="coach-mini-label">必须掌握 / 复习内容</div><ul>' +
+        t.points.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>';
+    }
+    if (t.criteria && t.criteria.length) {
+      h += '<div class="coach-task-crit"><div class="coach-mini-label">完成标准</div><ul>' +
+        t.criteria.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>';
+    }
+    h += '<div class="coach-prog"><span>验收进度 ' + pct + '%</span>' + bar(pct) + '</div>';
+    h += coachCheckHtml(t);
+    if (t.quiz) h += coachQuizHtml(t);
+    if (t.answers && t.answers.length) {
+      h += '<div class="coach-ans-wrap"><div class="coach-mini-label">标准答案 / 解析（先独立作答再展开）</div>' +
+        t.answers.map(coachAnswerBlock).join('') + '</div>';
+    }
+    if (state === 'failed') h += coachRemediationHtml(t);
+    h += '<div class="coach-task-foot">';
+    if (state === 'done') {
+      h += '<button type="button" class="btn btn-sm" data-act="coach-undone" data-task="' + esc(t.id) + '">↺ 取消完成标记</button>' +
+        '<span class="coach-foot-note">✓ 本任务已通过验收</span>';
+    } else if (can) {
+      h += '<button type="button" class="btn btn-primary btn-sm" data-act="coach-done" data-task="' + esc(t.id) + '">完成并进入下一项 →</button>';
+    } else {
+      h += '<button type="button" class="btn btn-sm" disabled>完成并进入下一项 →</button>' +
+        '<span class="coach-foot-note">需逐项勾选验收条件' + (t.quiz ? '并答对检测题' : '') + '，不能只点完成按钮</span>';
+    }
+    h += '</div></article>';
+    return h;
+  }
+  function coachTodayCard() {
+    const d = coachDay(coachDayIndex());
+    if (!d) return '';
+    const stats = coachDayStats(d);
+    const nk = (d.new_knowledge || []).map(function (id) { return PLAN_TASKS[id]; }).filter(Boolean);
+    const pj = (d.project_tasks || []).map(function (id) { return PLAN_TASKS[id]; }).filter(Boolean);
+    const rv = (d.review_tasks || []).map(function (id) { return PLAN_TASKS[id]; }).filter(Boolean);
+    const ivQ = (d.interview_questions || []).map(function (i) { return (PLAN_IV[i] || {}).q; }).filter(Boolean);
+    const kps = nk.length && nk[0].points ? nk[0].points : (d.objectives || []);
+    const list = function (arr, n) {
+      return '<ul class="coach-home-list">' + (arr.length ? arr.slice(0, n).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') : '<li>今日无此类任务</li>') + '</ul>';
+    };
+    return '<section class="coach-home">' +
+      '<div class="coach-home-head"><div><div class="code-label">TODAY / 今日学习任务 · 系统已安排</div>' +
+      '<div class="coach-home-day">第 <b>' + d.no + '</b> 天 <span>' + esc(d.date) + ' ' + esc(d.weekday) + ' · ' + esc(d.phaseName) + '</span></div>' +
+      '<h2>' + esc(d.title) + '</h2><p class="coach-home-obj">' + esc((d.objectives || []).join(' · ')) + '</p></div>' +
+      '<div class="coach-home-side"><div class="coach-prog-big"><span>今日完成进度</span><b>' + stats.pct + '<small>%</small></b></div>' + bar(stats.pct) +
+      '<div class="coach-hero-meta"><span>已完成 <b>' + stats.done + '</b> / ' + stats.total + '</span><span>未通过 <b>' + stats.failed + '</b></span></div>' +
+      '<button type="button" class="btn btn-primary coach-start" data-act="coach-start">' + (stats.done > 0 ? '继续今日学习 →' : '开始今日学习 →') + '</button>' +
+      '<button type="button" class="btn" data-act="coach-report">查看今日学习报告</button></div></div>' +
+      '<div class="coach-home-grid">' +
+      '<div><div class="coach-mini-label">今天必须学完的知识点</div>' + list(kps, 4) + '</div>' +
+      '<div><div class="coach-mini-label">今天必须完成的项目任务</div>' + (pj.length ? list([pj[0].detail], 1) : list([], 1)) +
+      '<p class="coach-home-note">配套题库 ' + esc((pj[0] && pj[0].bankDay) || '综合') + '</p></div>' +
+      '<div><div class="coach-mini-label">今天必须复习的内容 · ' + rv.length + ' 项</div>' + list(rv.map(function (t) { return t.title; }), 4) + '</div>' +
+      '<div><div class="coach-mini-label">今天必须背诵的面试题 · ' + ivQ.length + ' 道</div>' + list(ivQ, 3) + '</div>' +
+      '</div>' +
+      '<div class="coach-home-assess"><div class="coach-mini-label">今日验收标准（全部达标才算完成）</div><ul>' +
+      (d.assessment || []).slice(0, 5).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>' +
+      '</section>';
+  }
+
+  function coachReportHtml(d) {
+    const st = coachState();
+    const stats = coachDayStats(d);
+    const doneT = [], failedT = [], reviewDone = [], reviewFailed = [];
+    (d.tasks || []).forEach(function (id) {
+      const t = PLAN_TASKS[id];
+      if (!t) return;
+      if (st.done[id]) { doneT.push(t); if (t.kind === 'review') reviewDone.push(t); }
+      else if (st.failed[id]) { failedT.push(t); if (t.kind === 'review') reviewFailed.push(t); }
+    });
+    const kp = [];
+    (d.new_knowledge || []).forEach(function (id) {
+      const t = PLAN_TASKS[id];
+      if (t) (t.points || []).forEach(function (x) { kp.push(x); });
+    });
+    const ivQ = (d.interview_questions || []).map(function (i) { return (PLAN_IV[i] || {}).q; }).filter(Boolean);
+    const nd = coachDay(S.coachDay + 1);
+    let h = '<section class="coach-report" id="coachReport"><div class="coach-report-h"><span class="code-label">DAILY REPORT / 每日学习报告</span><h2>' + esc(d.date) + ' 今日学习报告</h2></div>';
+    h += '<div class="coach-report-grid">';
+    h += '<div class="coach-rep-col"><h3>今日完成情况</h3>' +
+      '<p>完成任务 <b>' + stats.done + ' / ' + stats.total + '</b>（' + stats.pct + '%），未通过 <b>' + stats.failed + '</b> 项。</p>' +
+      '<p><b>学习了哪些知识点：</b></p><ul>' + (kp.length ? kp.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') : '<li>今日无新知识任务（周检测 / 冲刺日）</li>') + '</ul>' +
+      '<p><b>完成了哪些代码练习：</b></p><ul>' + (d.practice || []).map(function (id) { const t = PLAN_TASKS[id]; return t ? '<li>' + esc(t.title) + (st.done[id] ? ' ✓' : '（未完成）') + '</li>' : ''; }).join('') + '</ul>' +
+      '<p><b>已掌握：</b>' + (doneT.length ? doneT.map(function (t) { return esc(t.title); }).join('、') : '暂无') + '</p>' +
+      '<p><b>仍然薄弱（已自动安排补强）：</b>' + (failedT.length ? failedT.map(function (t) { return esc(t.title); }).join('、') : '无') + '</p>' +
+      '<p><b>面试题能够独立回答：</b>' + (ivQ.length ? ivQ.join('；') : '—') + '</p>' +
+      '<p><b>复习任务：</b>通过 ' + reviewDone.length + ' 项，未通过 ' + reviewFailed.length + ' 项' + (reviewFailed.length ? '（已安排补强，不视为已掌握）' : '') + '</p></div>';
+    h += '<div class="coach-rep-col"><h3>明日安排（系统已制定）</h3>';
+    if (!nd) {
+      h += '<p>今天是计划最后一天。明天起进入 2027-03 投递与面试阶段：按简历项目口述稿与高频追问继续复习。</p>';
+    } else {
+      h += '<p class="coach-rep-day">' + esc(nd.day) + ' · ' + esc(nd.date) + ' · ' + esc(nd.title) + '</p>';
+      h += '<p><b>明天学哪些知识点：</b></p><ul>' + (nd.objectives || []).map(function (x) { return '<li>' + esc(x); }).join('') + '</ul>';
+      const nk = (nd.new_knowledge || []).map(function (id) { return PLAN_TASKS[id]; }).filter(Boolean);
+      if (nk.length && nk[0].points) h += '<p><b>具体知识点：</b>' + nk[0].points.map(esc).join('；') + '</p>';
+      const pj = (nd.project_tasks || []).map(function (id) { return PLAN_TASKS[id]; }).filter(Boolean);
+      if (pj.length) h += '<p><b>明天完成哪些项目代码：</b>' + esc(pj[0].title) + ' —— ' + esc(pj[0].detail) + '</p>';
+      const nq = (nd.interview_questions || []).map(function (i) { return (PLAN_IV[i] || {}).q; }).filter(Boolean);
+      h += '<p><b>明天背诵哪些面试题：</b>' + (nq.length ? nq.join('；') : '—') + '</p>';
+      h += '<p><b>明天复习什么：</b>' + (nd.review_tasks || []).length + ' 项间隔复习任务（当天 / 1 / 3 / 7 / 14 / 30 天由系统自动调度）</p>';
+      h += '<p><b>明天的验收标准：</b></p><ul>' + (nd.assessment || []).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
+      h += '<button type="button" class="btn btn-sm" data-act="coach-day-next">查看明天任务 →</button>';
+    }
+    h += '</div></div></section>';
+    return h;
+  }
+  function renderCoach() {
+    const d = coachDay(S.coachDay);
+    if (!d) return emptyState('▦', '学习计划尚未生成', '请在项目目录运行 <code>python scripts/build_plan.py</code> 生成 data/plan.js 后再刷新页面。', '');
+    const st = coachState();
+    const stats = coachDayStats(d);
+    const overdue = coachOverdueTasks(S.coachDay);
+    const allDone = stats.done >= stats.total && stats.total > 0;
+
+    // 顶部：第几天 / 主题 / 目标 / 进度 / 开始按钮
+    let h = '<div class="coach-view fade-in">';
+    h += '<section class="coach-hero">' +
+      '<div class="coach-hero-l"><div class="code-label">DAY ' + String(d.no).padStart(2, '0') + ' / ' + esc(d.phaseName) + '</div>' +
+      '<div class="coach-dayline">第 <b>' + d.no + '</b> 天 <span>· ' + esc(d.date) + ' ' + esc(d.weekday) + '</span></div>' +
+      '<h1>' + esc(d.title) + '</h1>' +
+      '<ul class="coach-obj">' + (d.objectives || []).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' +
+      '<div class="coach-actions">' +
+      '<button type="button" class="btn btn-primary coach-start" data-act="coach-start">' + (stats.done > 0 ? '继续今日学习 →' : '开始今日学习 →') + '</button>' +
+      '<button type="button" class="btn" data-act="coach-report">查看今日学习报告</button></div></div>' +
+      '<div class="coach-hero-r"><div class="coach-prog-big"><span>今日完成进度</span><b>' + stats.pct + '<small>%</small></b></div>' +
+      bar(stats.pct) +
+      '<div class="coach-hero-meta"><span>已完成 <b>' + stats.done + '</b> / ' + stats.total + ' 项</span><span>未通过 <b>' + stats.failed + '</b> 项</span></div>' +
+      '<div class="coach-sched">' + (PLAN.schedule || []).map(function (x) {
+        return '<div class="coach-sched-row' + (x.kind === 'review' ? ' rev' : '') + '"><span>' + esc(x.time) + '</span><b>' + esc(x.label) + '</b><span>' + x.hours + 'h</span></div>';
+      }).join('') + '</div>' +
+      '<div class="coach-duration-note">' + esc((PLAN.meta || {}).durationNote || '') + '</div>' +
+      '</div></section>';
+
+    // 今日必须完成什么
+    const nk = (d.new_knowledge || []).map(function (id) { return PLAN_TASKS[id]; }).filter(Boolean);
+    const pj = (d.project_tasks || []).map(function (id) { return PLAN_TASKS[id]; }).filter(Boolean);
+    const rv = (d.review_tasks || []).map(function (id) { return PLAN_TASKS[id]; }).filter(Boolean);
+    const ivQ = (d.interview_questions || []).map(function (i) { return (PLAN_IV[i] || {}).q; }).filter(Boolean);
+    h += '<div class="section-title"><h2>今日学习任务</h2><span class="hint">由系统制定：今天学什么 / 练什么 / 复习什么 / 背什么 / 怎样算完成</span></div>';
+    h += '<div class="coach-brief">';
+    h += '<article class="coach-brief-card"><div class="code-label">01 / NEW KNOWLEDGE</div><h3>今天必须学完的知识点</h3><ul>' +
+      (nk.length && nk[0].points ? nk[0].points.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') : (d.objectives || []).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('')) + '</ul></article>';
+    h += '<article class="coach-brief-card"><div class="code-label">02 / PROJECT</div><h3>今天必须完成的项目任务</h3>' +
+      (pj.length ? '<p>' + esc(pj[0].detail) + '</p><p class="coach-brief-crit">完成标准：' + esc((pj[0].criteria || []).join('；')) + '</p>' : '<p>今日无项目任务</p>') +
+      '<p class="coach-brief-crit">配套题库：' + esc((pj[0] && pj[0].bankDay) || '综合') + '</p></article>';
+    h += '<article class="coach-brief-card"><div class="code-label">03 / REVIEW · 2 小时</div><h3>今天必须复习的内容（' + rv.length + ' 项）</h3><ul>' +
+      (rv.length ? rv.slice(0, 6).map(function (t) { return '<li>' + esc(t.title) + '</li>'; }).join('') : '<li>今日无间隔复习任务</li>') +
+      (rv.length > 6 ? '<li>另有 ' + (rv.length - 6) + ' 项，见下方专项复习时段</li>' : '') + '</ul>' +
+      '<p class="coach-brief-crit">复习通过标准：闭卷复述知识点、默写代码、口述面试题与追问、错题重做全对。</p></article>';
+    h += '<article class="coach-brief-card"><div class="code-label">04 / INTERVIEW</div><h3>今天必须背诵的面试题（' + ivQ.length + ' 道）</h3><ul>' +
+      (ivQ.length ? ivQ.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') : '<li>今日无面试题</li>') + '</ul>' +
+      '<p class="coach-brief-crit">完整标准答案、关键词、通俗解释、项目示例、追问及答案、评分标准见下方任务卡。</p></article>';
+    h += '</div>';
+    h += '<div class="coach-rules"><div><div class="code-label">TODAY / 今日验收标准</div><ol>' +
+      (d.assessment || []).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ol></div>' +
+      '<div><div class="code-label">COMPLETION / 完成条件</div><ol>' +
+      (d.completion_rules || []).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ol></div></div>';
+
+    // 落后顺延（系统重排）
+    if (overdue.length) {
+      h += '<div class="coach-overdue"><div class="coach-overdue-h">⚑ 系统检测到有 ' + overdue.length + ' 项历史任务未完成，已自动顺延到今天（无需自己调整计划）</div><ul>' +
+        overdue.map(function (o) { return '<li><span class="mono">' + esc(o.from.day) + '</span> ' + esc(o.task.title) +
+          '<button type="button" class="btn btn-sm" data-act="coach-jump" data-task="' + esc(o.task.id) + '">去完成 →</button></li>'; }).join('') + '</ul></div>';
+    }
+
+    // 任务时间轴
+    (PLAN.schedule || []).forEach(function (slot) {
+      const ts = (d.tasks || []).map(function (id) { return PLAN_TASKS[id]; }).filter(function (t) { return t && t.slotKey === slot.key; });
+      if (!ts.length) return;
+      h += '<section class="coach-slot' + (slot.kind === 'review' ? ' rev' : '') + '"><div class="coach-slot-head">' +
+        '<span class="coach-slot-time">' + esc(slot.time) + '</span><h2>' + esc(slot.label) + '</h2>' +
+        '<span class="coach-slot-meta">' + slot.hours + ' 小时 · ' + ts.length + ' 项任务</span></div>' +
+        '<div class="coach-slot-body">' + ts.map(function (t) { return coachTaskCard(t, S.coachFocus === t.id); }).join('') + '</div></section>';
+    });
+
+    // 报告
+    if (S.coachReport || allDone) h += coachReportHtml(d);
+
+    // 底部导航
+    h += '<div class="coach-foot"><button type="button" class="btn btn-sm" data-act="coach-day-prev"' + (S.coachDay <= 0 ? ' disabled' : '') + '>← 前一天</button>' +
+      '<span class="coach-foot-center">第 ' + d.no + ' / ' + PLAN_DAYS.length + ' 天 · 截止 ' + esc((PLAN.meta || {}).deadline || '') + ' · ' + esc((PLAN.meta || {}).interviewStart || '') + ' 开始投递</span>' +
+      '<button type="button" class="btn btn-sm" data-act="coach-day-next"' + (S.coachDay >= PLAN_DAYS.length - 1 ? ' disabled' : '') + '>后一天 →</button>' +
+      '<button type="button" class="btn btn-sm" data-act="coach-start-today">把开始日期设为今天</button></div>';
+    h += '</div>';
+    return h;
+  }
+  function coachNextTask(d) {
+    const st = coachState();
+    for (let i = 0; i < (d.tasks || []).length; i++) {
+      const t = PLAN_TASKS[d.tasks[i]];
+      if (t && !st.done[t.id]) return t;
+    }
+    return null;
+  }
+  function coachFocusTask(tid) {
+    S.coachFocus = tid;
+    render();
+    const el = document.getElementById('task-' + tid);
+    if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+
+  /* ============================================================
      主渲染
      ============================================================ */
   function render() {
@@ -1324,6 +1714,7 @@
     let html;
     switch (S.view) {
       case 'home': html = renderHome(); break;
+      case 'coach': html = renderCoach(); break;
       case 'practice': html = renderPractice(); break;
       case 'tutorial': html = renderTutorial(); break;
       case 'docs': html = renderDocs(); break;
@@ -1600,7 +1991,7 @@
       version: 2,
       app: 'python-quiz-room',
       exportedAt: now.toISOString(),
-      data: { rec: DB.rec, fav: DB.fav, mock: DB.mock, codeDrafts: DB.codeDrafts, notes: DB.notes, tutorial: DB.tutorial }
+      data: { rec: DB.rec, fav: DB.fav, mock: DB.mock, codeDrafts: DB.codeDrafts, notes: DB.notes, tutorial: DB.tutorial, coach: DB.coach }
     };
     const name = 'python-quiz-room-backup-' + now.getFullYear() + pad2(now.getMonth() + 1) + pad2(now.getDate()) + '-' + pad2(now.getHours()) + pad2(now.getMinutes()) + '.json';
     try {
@@ -1616,11 +2007,11 @@
   // 校验并清洗备份数据：字段白名单 + 类型校验；未知题目、未知字段一律丢弃
   function sanitizeImport(obj) {
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { error: '文件内容不是一个 JSON 对象。' };
-    const keys = ['rec', 'fav', 'mock', 'codeDrafts', 'notes', 'tutorial'];
+    const keys = ['rec', 'fav', 'mock', 'codeDrafts', 'notes', 'tutorial', 'coach'];
     let src = obj;
     if (obj.data && typeof obj.data === 'object' && !Array.isArray(obj.data) && keys.some(function (k) { return k in obj.data; })) src = obj.data;
-    if (!keys.some(function (k) { return k in src; })) return { error: '缺少 rec / fav / mock / codeDrafts / notes 字段，这不是本项目的备份文件。' };
-    const out = { rec: {}, fav: {}, mock: [], codeDrafts: {}, notes: {}, tutorial: { last: '', done: {}, review: {} } };
+    if (!keys.some(function (k) { return k in src; })) return { error: '缺少 rec / fav / mock / codeDrafts / notes / tutorial / coach 字段，这不是本项目的备份文件。' };
+    const out = { rec: {}, fav: {}, mock: [], codeDrafts: {}, notes: {}, tutorial: { last: '', done: {}, review: {} }, coach: { startDate: '', checks: {}, quizzes: {}, done: {}, failed: {} } };
     let skipped = 0;
     let tutProvided = false;
     if (src.rec && typeof src.rec === 'object' && !Array.isArray(src.rec)) {
@@ -1677,14 +2068,47 @@
       const cur = tutState();
       out.tutorial = { last: cur.last || '', done: Object.assign({}, cur.done), review: Object.assign({}, cur.review) };
     }
+    // 每日学习任务进度（v2 追加字段；旧备份没有该字段时保留当前进度）
+    let coachProvided = false;
+    if (src.coach && typeof src.coach === 'object' && !Array.isArray(src.coach)) {
+      coachProvided = true;
+      const c = src.coach;
+      if (typeof c.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(c.startDate)) out.coach.startDate = c.startDate;
+      ['checks', 'done', 'failed'].forEach(function (k) {
+        if (c[k] && typeof c[k] === 'object' && !Array.isArray(c[k])) {
+          Object.keys(c[k]).forEach(function (tid) {
+            const t = PLAN_TASKS[tid];
+            if (!t) { skipped++; return; }
+            if (k === 'checks') {
+              const raw = c[k][tid];
+              if (!raw || typeof raw !== 'object') return;
+              const clean = {};
+              t.checks.forEach(function (ck) { if (raw[ck.id]) clean[ck.id] = 1; });
+              if (Object.keys(clean).length) out.coach.checks[tid] = clean;
+            } else if (c[k][tid]) out.coach[k][tid] = 1;
+          });
+        }
+      });
+      if (c.quizzes && typeof c.quizzes === 'object' && !Array.isArray(c.quizzes)) {
+        Object.keys(c.quizzes).forEach(function (tid) {
+          const t = PLAN_TASKS[tid];
+          if (t && t.quiz && c.quizzes[tid] === t.quiz.answer) out.coach.quizzes[tid] = t.quiz.answer;
+        });
+      }
+    } else {
+      const cur = coachState();
+      out.coach = { startDate: cur.startDate, checks: cur.checks, quizzes: cur.quizzes, done: cur.done, failed: cur.failed };
+    }
+    const coachTouched = Object.keys(out.coach.done).length + Object.keys(out.coach.failed).length + Object.keys(out.coach.checks).length;
     const tutTouched = function (k) { return Object.keys(out.tutorial[k]).filter(function (id) { return !!TUT_CH[id]; }); };
     const counts = {
       rec: Object.keys(out.rec).length, fav: Object.keys(out.fav).length, mock: out.mock.length,
       drafts: Object.keys(out.codeDrafts).length, notes: Object.keys(out.notes).length,
-      tutDone: tutTouched('done').length, tutReview: tutTouched('review').length, tutorial: tutProvided, skipped: skipped
+      tutDone: tutTouched('done').length, tutReview: tutTouched('review').length, tutorial: tutProvided,
+      coachTasks: coachTouched, coach: coachProvided, skipped: skipped
     };
-    if (counts.rec + counts.fav + counts.mock + counts.drafts + counts.notes + counts.tutDone + counts.tutReview === 0) {
-      return { error: '备份文件中没有可导入的有效记录（题目 ID / 章节 ID 不存在或字段不合法）。' };
+    if (counts.rec + counts.fav + counts.mock + counts.drafts + counts.notes + counts.tutDone + counts.tutReview + counts.coachTasks === 0) {
+      return { error: '备份文件中没有可导入的有效记录（题目 ID / 章节 ID / 任务 ID 不存在或字段不合法）。' };
     }
     return { data: out, counts: counts };
   }
@@ -1702,12 +2126,14 @@
       const c = res.counts;
       const msg = '将恢复：作答记录 ' + c.rec + ' 题 · 收藏 ' + c.fav + ' 题 · 模考 ' + c.mock + ' 次 · 编程草稿 ' + c.drafts + ' 条 · 笔记 ' + c.notes + ' 条' +
         ' · 教程章节 已学完 ' + c.tutDone + ' / 复习清单 ' + c.tutReview + (c.tutorial ? '' : '（备份不含教程进度，保留当前章节进度）') +
+        ' · 每日任务状态 ' + c.coachTasks + ' 项' + (c.coach ? '' : '（备份不含每日任务进度，保留当前进度）') +
         (c.skipped ? '；另有 ' + c.skipped + ' 条未知或无效记录将被忽略' : '') + '。\n\n导入会覆盖当前浏览器里的学习进度（含教程章节进度），且无法撤销。建议先把当前进度导出备份。';
       askConfirm({ title: '导入备份并覆盖当前进度？', message: msg, okText: '覆盖并导入', danger: true }).then(function (ok) {
         if (!ok) return;
         flushSave();
-        DB = { rec: res.data.rec, fav: res.data.fav, mock: res.data.mock, codeDrafts: res.data.codeDrafts, notes: res.data.notes, tutorial: res.data.tutorial };
+        DB = { rec: res.data.rec, fav: res.data.fav, mock: res.data.mock, codeDrafts: res.data.codeDrafts, notes: res.data.notes, tutorial: res.data.tutorial, coach: res.data.coach };
         S.tutId = res.data.tutorial.last || ''; S.tutDaily = false;
+        S.coachDay = coachDayIndex(); S.coachFocus = ''; S.coachReport = false;
         save();
         S.draft = {}; S.revealed = {}; S.session = null;
         S.exam = { phase: 'setup' }; stopExamTimer();
@@ -1808,15 +2234,16 @@
       case 'reset-progress': {
         const ok = await askConfirm({
           title: '重置全部学习进度？',
-          message: '已练记录、错题本、收藏、模考成绩、编程草稿与笔记、教程章节学习与复习标记都会清空，且无法恢复。如果只是想清空错题本，请用错题本页的「清空错题本」。',
+          message: '已练记录、错题本、收藏、模考成绩、编程草稿与笔记、教程章节学习与复习标记、每日学习任务完成状态都会清空，且无法恢复。如果只是想清空错题本，请用错题本页的「清空错题本」。',
           okText: '全部重置', danger: true
         });
         if (!ok) break;
         if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
-        DB = { rec: {}, fav: {}, mock: [], codeDrafts: {}, notes: {}, tutorial: { last: '', done: {}, review: {} } };
+        DB = { rec: {}, fav: {}, mock: [], codeDrafts: {}, notes: {}, tutorial: { last: '', done: {}, review: {} }, coach: { startDate: '', checks: {}, quizzes: {}, done: {}, failed: {} } };
         save();
         S.session = null; S.draft = {}; S.revealed = {}; S.exam = { phase: 'setup' }; stopExamTimer();
         S.tutId = ''; S.tutDaily = false;
+        S.coachDay = coachDayIndex(); S.coachFocus = ''; S.coachReport = false;
         S.filter = { mod: '全部', topic: '全部', type: '全部', level: '全部', status: '全部', q: '' };
         toast('学习进度已重置');
         render();
@@ -1869,6 +2296,126 @@
         DB.rec[id].inWrong = false;
         flushSave(); save(); render();
         toast('已移出错题本，历史作答与统计保留');
+        break;
+      }
+      case 'coach-start': {
+        S.view = 'coach'; S.coachDay = coachDayIndex(); S.coachReport = false;
+        const d0 = coachDay(S.coachDay);
+        if (!d0) break;
+        const nx = coachNextTask(d0);
+        if (nx) coachFocusTask(nx.id);
+        else { S.coachReport = true; render(); const rp = document.getElementById('coachReport'); if (rp) rp.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
+        toast(nx ? '已定位到今日第一项待完成任务' : '今日任务已全部完成，查看学习报告');
+        break;
+      }
+      case 'coach-check': {
+        const tid = el.getAttribute('data-task'), cid = el.getAttribute('data-check');
+        const t = PLAN_TASKS[tid];
+        if (!t || !t.checks.some(function (c) { return c.id === cid; })) break;
+        const st = coachState();
+        if (!st.checks[tid]) st.checks[tid] = {};
+        if (st.checks[tid][cid]) delete st.checks[tid][cid]; else st.checks[tid][cid] = 1;
+        if (!Object.keys(st.checks[tid]).length) delete st.checks[tid];
+        save();
+        const y = window.scrollY;
+        render();
+        window.scrollTo(0, y);
+        break;
+      }
+      case 'coach-quiz': {
+        const tid = el.getAttribute('data-task'), val = el.getAttribute('data-val');
+        const t = PLAN_TASKS[tid];
+        if (!t || !t.quiz) break;
+        const st = coachState();
+        st.quizzes[tid] = val;
+        if (val !== t.quiz.answer) { st.failed[tid] = 1; delete st.done[tid]; toast('检测未通过：已安排补强任务'); }
+        else { delete st.failed[tid]; toast('检测通过 ✓'); }
+        save();
+        const y = window.scrollY;
+        render();
+        window.scrollTo(0, y);
+        break;
+      }
+      case 'coach-done': {
+        const tid = el.getAttribute('data-task');
+        const t = PLAN_TASKS[tid];
+        if (!t || !coachCanComplete(t)) { toast('请先完成全部验收条件'); break; }
+        const st = coachState();
+        st.done[tid] = 1; delete st.failed[tid];
+        save();
+        const d = coachDay(S.coachDay);
+        const nx = coachNextTask(d);
+        if (nx) { coachFocusTask(nx.id); toast('任务已完成 ✓ 自动进入下一项'); }
+        else {
+          S.coachFocus = ''; S.coachReport = true;
+          render();
+          const rp = document.getElementById('coachReport');
+          if (rp) rp.scrollIntoView({ block: 'start', behavior: 'smooth' });
+          toast('今日全部任务完成，已生成学习报告与明日安排');
+        }
+        break;
+      }
+      case 'coach-undone': {
+        const tid = el.getAttribute('data-task');
+        const st = coachState();
+        delete st.done[tid];
+        save();
+        const y = window.scrollY;
+        render(); window.scrollTo(0, y);
+        toast('已取消完成标记');
+        break;
+      }
+      case 'coach-retry': {
+        const tid = el.getAttribute('data-task');
+        const st = coachState();
+        delete st.failed[tid]; delete st.quizzes[tid]; delete st.checks[tid];
+        save();
+        render();
+        coachFocusTask(tid);
+        toast('已按补强任务重置验收，请重新逐项完成并作答检测题');
+        break;
+      }
+      case 'coach-jump': {
+        const tid = el.getAttribute('data-task');
+        const t = PLAN_TASKS[tid];
+        if (!t) break;
+        let idx = S.coachDay;
+        for (let i = 0; i < PLAN_DAYS.length; i++) {
+          if ((PLAN_DAYS[i].tasks || []).indexOf(tid) >= 0) { idx = i; break; }
+        }
+        S.coachDay = idx;
+        render();
+        coachFocusTask(tid);
+        toast('系统已把未完成的历史任务顺延到该日');
+        break;
+      }
+      case 'coach-report':
+        S.coachReport = true;
+        render();
+        {
+          const rp = document.getElementById('coachReport');
+          if (rp) rp.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        }
+        break;
+      case 'coach-day-prev':
+        S.coachDay = Math.max(0, S.coachDay - 1); S.coachFocus = ''; S.coachReport = false;
+        render(); window.scrollTo(0, 0);
+        break;
+      case 'coach-day-next':
+        S.coachDay = Math.min(PLAN_DAYS.length - 1, S.coachDay + 1); S.coachFocus = ''; S.coachReport = false;
+        render(); window.scrollTo(0, 0);
+        break;
+      case 'coach-start-today': {
+        const ok = await askConfirm({
+          title: '把学习计划开始日期设为今天？',
+          message: '当前开始日期为 ' + coachState().startDate + '。设为今天后，今天将成为第 1 天，后续计划由系统按新日期重新推进（已完成任务状态保留）。',
+          okText: '设为今天'
+        });
+        if (!ok) break;
+        coachState().startDate = coachDateKey(new Date());
+        S.coachDay = coachDayIndex(); S.coachFocus = ''; S.coachReport = false;
+        save(); render(); window.scrollTo(0, 0);
+        toast('开始日期已设为今天，计划已重排');
         break;
       }
       case 'tut-open':
@@ -2099,10 +2646,11 @@
       if (view) view.innerHTML = emptyState('⚠', '题库尚未加载', '没有读取到任何题目数据。请确认 data/ 目录下的 part-*.js 分片文件完整，再重新打开 index.html。', '');
       return;
     }
-    // 刷新页面后回到上次阅读的教程章节（访问过学习资料才生效）
+    // 记住上次阅读的教程章节（进入学习资料时回到该章），但首页始终默认展示今日学习任务
     const tsInit = tutState();
-    if (tsInit.last && TUT_CH[tsInit.last]) { S.view = 'tutorial'; S.tutId = tsInit.last; }
+    if (tsInit.last && TUT_CH[tsInit.last]) S.tutId = tsInit.last;
     S.exam = { phase: 'setup' };
+    S.coachDay = coachDayIndex();
     render();
   }
 
