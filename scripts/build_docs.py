@@ -110,7 +110,8 @@ def render_blocks(lines, ctx):
                 i += 1
             i += 1  # 跳过结束围栏
             out.append(
-                '<div class="doc-code"><div class="doc-code-bar"><span>%s</span></div>'
+                '<div class="doc-code"><div class="doc-code-bar"><span>%s</span>'
+                '<button type="button" class="code-copy" data-act="copy-code">复制</button></div>'
                 '<pre class="pre"><code>%s</code></pre></div>'
                 % (html.escape(lang), html.escape("\n".join(code), quote=False))
             )

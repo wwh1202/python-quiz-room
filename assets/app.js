@@ -88,10 +88,22 @@
     D40: { l: ['doc-01#d01-s69', 'doc-05#d05-s23'], r: ['doc-02#d02-s19'] }
   };
 
+  /* ---------------- 学习教程（docs/tutorial 编译产物，见 scripts/build_tutorial.py） ---------------- */
+  const TUT = window.TUTORIAL || { version: 1, modules: [], order: [], chapters: {} };
+  const TUT_CH = TUT.chapters || {};
+  function tutIds() { return (TUT.order || []).filter(function (id) { return !!TUT_CH[id]; }); }
+  function tutState() {
+    if (!DB.tutorial || typeof DB.tutorial !== 'object') DB.tutorial = { last: '', done: {}, review: {} };
+    if (!DB.tutorial.done || typeof DB.tutorial.done !== 'object') DB.tutorial.done = {};
+    if (!DB.tutorial.review || typeof DB.tutorial.review !== 'object') DB.tutorial.review = {};
+    if (typeof DB.tutorial.last !== 'string') DB.tutorial.last = '';
+    return DB.tutorial;
+  }
+
   /* ---------------- 本地存储 ---------------- */
   // key 保持不变，兼容线上已保存的旧数据；新增 codeDrafts / notes 两个字典，rec.inWrong 表示错题本在列状态
   const LS_KEY = 'pz-progress-v1';
-  let DB = { rec: {}, fav: {}, mock: [], codeDrafts: {}, notes: {} };
+  let DB = { rec: {}, fav: {}, mock: [], codeDrafts: {}, notes: {}, tutorial: { last: '', done: {}, review: {} } };
   try {
     const raw = localStorage.getItem(LS_KEY);
     if (raw) {
@@ -101,6 +113,12 @@
       DB.mock = parsed.mock || [];
       DB.codeDrafts = parsed.codeDrafts || {};
       DB.notes = parsed.notes || {};
+      const tRaw = parsed.tutorial && typeof parsed.tutorial === 'object' && !Array.isArray(parsed.tutorial) ? parsed.tutorial : {};
+      DB.tutorial = {
+        last: typeof tRaw.last === 'string' ? tRaw.last : '',
+        done: (tRaw.done && typeof tRaw.done === 'object' && !Array.isArray(tRaw.done)) ? tRaw.done : {},
+        review: (tRaw.review && typeof tRaw.review === 'object' && !Array.isArray(tRaw.review)) ? tRaw.review : {}
+      };
     }
   } catch (e) { /* 存储损坏时用空数据 */ }
   function save() {
@@ -138,7 +156,9 @@
     revealed: {},
     exam: null,
     examCfg: { scope: '综合', count: 25, minutes: 20 },
-    docId: 'doc-00'
+    docId: 'doc-00',
+    tutId: '',
+    tutDaily: false
   };
   let examTimer = null;
   let modalOpen = false;
@@ -309,8 +329,9 @@
 
   function refreshSidebar() {
     const st = overall();
+    const navView = S.view === 'docs' ? 'tutorial' : S.view;
     document.querySelectorAll('#nav .nav-item').forEach(function (b) {
-      b.classList.toggle('active', b.getAttribute('data-view') === S.view);
+      b.classList.toggle('active', b.getAttribute('data-view') === navView);
     });
     const cw = document.getElementById('cntWrong'), cf = document.getElementById('cntFav');
     if (cw) cw.textContent = st.wrongBook ? String(st.wrongBook) : '';
@@ -325,7 +346,7 @@
     if (rp) rp.textContent = Math.round(ratio * 100) + '%';
     if (rf) { rf.style.strokeDashoffset = String(RING_C * (1 - ratio)); }
     const crumb = document.getElementById('crumb');
-    if (crumb) crumb.textContent = { home: '总览', practice: '题库训练', docs: '学习资料', wrong: '错题本', fav: '收藏夹', plan: '40 天学习计划', exam: '模拟考', stats: '数据统计' }[S.view] || '总览';
+    if (crumb) crumb.textContent = { home: '总览', practice: '题库训练', tutorial: '学习资料', docs: '12 月文档包', wrong: '错题本', fav: '收藏夹', plan: '40 天学习计划', exam: '模拟考', stats: '数据统计' }[S.view] || '总览';
   }
 
   /* ============================================================
@@ -891,6 +912,9 @@
         '<div class="bar-meta" style="margin-top:8px"><span>完成度 ' + fmtPct(ms.done, ms.total) + '</span><span>题量 ' + ms.total + '</span></div></div>';
     }).join('');
     const mockBest = DB.mock.length ? Math.max.apply(null, DB.mock.map(function (m) { return Math.round(m.correct * 100 / Math.max(1, m.total)); })) + '%' : '—';
+    const allTut = tutIds();
+    const tutDoneN = allTut.filter(function (id) { return tutState().done[id]; }).length;
+    const tutRevN = allTut.filter(function (id) { return tutState().review[id]; }).length;
     return '<div class="fade-in">' +
       '<div class="section-title" style="margin-top:4px"><h2>数据统计</h2><span class="hint">所有进度保存在本机浏览器，不上传任何数据</span></div>' +
       '<div class="grid g4">' +
@@ -904,6 +928,10 @@
       '<div class="card panel"><h3>题型表现</h3><table class="tbl"><thead><tr><th>题型</th><th class="num">题量</th><th class="num">已练</th><th class="num">正确</th><th class="num">正确率</th></tr></thead><tbody>' + typeRows + '</tbody></table></div>' +
       '</div>' +
       '<div class="card panel" style="margin-top:16px"><h3>薄弱知识点 TOP 10 <span class="sub">· 按正确率从低到高，优先复盘</span></h3>' + weakHtml + '</div>' +
+      '<div class="card panel tut-stat-card"><h3>教程章节进度 <span class="sub">· 学习资料 → 章节树 · 必背 / 练习 / 面试 / 追问 / 默写</span></h3>' +
+      '<div class="tut-stat-row"><span>已学完 <b>' + tutDoneN + '</b> / ' + allTut.length + ' 章</span><span>复习清单 <b>' + tutRevN + '</b> 章</span>' +
+      '<div class="tut-stat-bar">' + bar(allTut.length ? tutDoneN * 100 / allTut.length : 0) + '</div>' +
+      '<button type="button" class="btn btn-sm" data-act="go" data-view="tutorial">打开学习资料 →</button></div></div>' +
       '<div class="section-title"><h2>数据与备份</h2><span class="hint">学习记录只保存在本机浏览器；换设备或清缓存前请先导出备份（JSON v2）</span></div>' +
       '<div class="card panel backup-panel">' +
       '<div class="backup-col"><h3>导出学习进度</h3><p class="panel-note">导出含作答记录、错题本状态、收藏、模考成绩、编程草稿与笔记的 JSON 文件，带版本号与导出时间。</p>' +
@@ -961,6 +989,7 @@
     }).join('');
     const sibling = doc.mod ? DOCS.find(function (d) { return d.mod === doc.mod && d.id !== doc.id; }) : null;
     const actions = [];
+    actions.push('<button type="button" class="btn" data-act="go" data-view="tutorial">← 返回章节学习</button>');
     if (doc.mod) actions.push('<button type="button" class="btn btn-primary" data-act="doc-practice" data-mod="' + esc(doc.mod) + '">去刷 ' + esc(MOD_LABEL[doc.mod] || doc.mod) + ' 题 →</button>');
     if (sibling) actions.push('<button type="button" class="btn" data-act="open-doc" data-doc="' + sibling.id + '">' + (sibling.kind === '复习文档' ? '配套复习文档 →' : '配套学习文档 →') + '</button>');
     if (doc.id === 'doc-00') actions.push('<button type="button" class="btn" data-act="go" data-view="plan">回到 40 天刷题计划 →</button>');
@@ -1000,6 +1029,293 @@
   }
 
   /* ============================================================
+     渲染：学习资料（教程章节树 + 章节正文 + 今日面试题）
+     ============================================================ */
+  function tutTodayKey() {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function tutDailyPick() {
+    const pool = [];
+    tutIds().forEach(function (id) {
+      const c = TUT_CH[id];
+      (c.interviews || []).forEach(function (iv) { pool.push({ id: id, ch: c, iv: iv }); });
+    });
+    const key = 'tut-' + tutTodayKey();
+    let seed = 2166136261;
+    for (let i = 0; i < key.length; i++) { seed ^= key.charCodeAt(i); seed = Math.imul(seed, 16777619) >>> 0; }
+    const arr = pool.slice();
+    for (let i = arr.length - 1; i > 0; i--) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const j = seed % (i + 1);
+      const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
+    }
+    return arr.slice(0, Math.min(3, arr.length));
+  }
+  function tutTreeHtml() {
+    const st = tutState();
+    let html = '';
+    (TUT.modules || []).forEach(function (m) {
+      const stagesHtml = (m.stages || []).map(function (stg) {
+        const doneN = stg.chapterIds.filter(function (id) { return st.done[id]; }).length;
+        const chHtml = stg.chapterIds.map(function (id) {
+          const c = TUT_CH[id];
+          if (!c) return '';
+          const on = !S.tutDaily && S.tutId === id;
+          const done = !!st.done[id], rev = !!st.review[id];
+          return '<button type="button" class="tut-ch' + (on ? ' on' : '') + (done ? ' done' : '') + '" data-act="tut-open" data-id="' + esc(id) + '" data-search="' + esc(c.search || c.title) + '" title="' + esc(c.title) + '">' +
+            '<span class="tut-ch-ico" aria-hidden="true">' + (done ? '✓' : '·') + '</span>' +
+            '<span class="tut-ch-txt">' + esc(c.title) + '</span>' +
+            (rev ? '<span class="tut-ch-rev" title="在复习清单中">↻</span>' : '') +
+            '<span class="sr-only">' + (done ? '已学完' : '未学完') + (rev ? '，在复习清单' : '') + '</span></button>';
+        }).join('');
+        return '<div class="tut-stage" data-stage="' + esc(stg.id) + '">' +
+          '<button type="button" class="tut-stage-head" data-act="tut-stage-toggle" aria-expanded="true"><span class="tut-stage-arrow" aria-hidden="true">▾</span><span class="tut-stage-name">' + esc(stg.title) + '</span><span class="tut-stage-count">' + doneN + '/' + stg.chapterIds.length + '</span></button>' +
+          '<div class="tut-stage-list">' + chHtml + '</div></div>';
+      }).join('');
+      html += '<div class="tut-group"><div class="tut-group-title"><span class="mono">' + esc(m.id.toUpperCase()) + '</span> ' + esc(m.label) + '</div>' + stagesHtml + '</div>';
+    });
+    return html;
+  }
+  function renderTutSidebar(ids) {
+    const st = tutState();
+    const doneN = ids.filter(function (id) { return st.done[id]; }).length;
+    const reviewIds = ids.filter(function (id) { return st.review[id]; });
+    let legacy = '';
+    if (DOCS.length) {
+      legacy = '<div class="tut-group tut-legacy"><div class="tut-group-title"><span class="mono">DOCS</span> 12 月文档包（原有资料）</div>' +
+        DOCS.map(function (d) {
+          return '<button type="button" class="tut-doc-link" data-act="open-doc" data-doc="' + esc(d.id) + '" title="' + esc(d.title) + '"><span class="mono">' + esc(d.no) + '</span> ' + esc(String(d.title).replace(/（.*?）/g, '')) + '</button>';
+        }).join('') + '</div>';
+    }
+    let reviewBox = '';
+    if (reviewIds.length) {
+      reviewBox = '<div class="tut-review-box"><div class="tut-group-title"><span class="mono">REVIEW</span> 复习清单 · ' + reviewIds.length + '</div>' +
+        reviewIds.map(function (id) {
+          const c = TUT_CH[id];
+          return '<button type="button" class="tut-review-item' + (!S.tutDaily && S.tutId === id ? ' on' : '') + '" data-act="tut-open" data-id="' + esc(id) + '">↻ ' + esc(c.title) + '</button>';
+        }).join('') + '</div>';
+    }
+    const stageTotal = (TUT.modules || []).reduce(function (n, m) { return n + (m.stages ? m.stages.length : 0); }, 0);
+    return '<aside class="tut-side" id="tutSide" aria-label="章节目录">' +
+      '<div class="tut-side-head"><div class="code-label">TUTORIAL / 学习资料</div><h2>Python 后端与 Agent 学习路线</h2>' +
+      '<div class="tut-search-wrap"><span aria-hidden="true">⌕</span><input type="search" class="tut-search" data-tut-search placeholder="搜索章节 / 知识点…" autocomplete="off" aria-label="搜索章节"></div>' +
+      '<div class="tut-prog"><div class="tut-prog-meta"><span>已完成 <b>' + doneN + '</b> / ' + ids.length + ' 章</span><span>待复习 <b>' + reviewIds.length + '</b></span></div>' + bar(ids.length ? doneN * 100 / ids.length : 0) + '</div>' +
+      '<button type="button" class="tut-daily-btn' + (S.tutDaily ? ' on' : '') + '" data-act="tut-daily">▤ 今日面试题 <span>每日 3 道 · 带完整答案</span></button>' +
+      '</div>' +
+      '<nav class="tut-tree" aria-label="章节树">' + tutTreeHtml() + '<p class="tut-search-empty" id="tutSearchEmpty" hidden>没有匹配的章节，换个关键词试试。</p>' + reviewBox + legacy + '</nav>' +
+      '<div class="tut-side-foot"><span>共 <b>' + stageTotal + '</b> 个阶段 · <b>' + ids.length + '</b> 篇章节</span><span>持续更新</span></div>' +
+      '</aside>';
+  }
+  function tutPager(prev, next) {
+    const prevHtml = prev
+      ? '<button type="button" class="tut-pg prev" data-act="tut-prev"><span>← 上一章</span><b>' + esc(prev.title) + '</b></button>'
+      : '<button type="button" class="tut-pg prev" data-act="tut-prev" disabled><span>← 上一章</span><b>已经是第一章</b></button>';
+    const nextHtml = next
+      ? '<button type="button" class="tut-pg next" data-act="tut-next"><span>下一章 →</span><b>' + esc(next.title) + '</b></button>'
+      : '<button type="button" class="tut-pg next" data-act="tut-next" disabled><span>下一章 →</span><b>已经是最后一章</b></button>';
+    return '<div class="tut-pager">' + prevHtml + nextHtml + '</div>';
+  }
+  function qaPart(label, body) {
+    return '<div class="qa-part"><div class="qa-label">' + label + '</div>' + body + '</div>';
+  }
+  function renderTutChapter(c) {
+    const ids = tutIds();
+    const idx = ids.indexOf(c.id);
+    const prev = idx > 0 ? TUT_CH[ids[idx - 1]] : null;
+    const next = idx >= 0 && idx < ids.length - 1 ? TUT_CH[ids[idx + 1]] : null;
+    const st = tutState();
+    const done = !!st.done[c.id], rev = !!st.review[c.id];
+    const secNo = ['一', '二', '三', '四', '五', '六', '七'];
+    const sec = function (n, title, inner, extraCls) {
+      return '<section class="tut-sec' + (extraCls ? ' ' + extraCls : '') + '" id="' + esc(c.id) + '-s' + n + '">' +
+        '<h2 class="tut-h2"><span class="tut-num">' + secNo[n - 1] + '</span>' + title + '</h2>' + inner + '</section>';
+    };
+
+    let exHtml = '';
+    (c.exercises || []).forEach(function (ex) {
+      exHtml += '<div class="qa-item"><h3 class="qa-title">' + esc(ex.title) + '</h3>' +
+        '<div class="qa-q">' + ex.questionHtml + '</div>' +
+        '<details class="qa-ans"><summary><span>查看标准答案与详细解析</span></summary><div class="qa-ans-body">' +
+        qaPart('标准答案', ex.answerHtml) + qaPart('详细解析', ex.analysisHtml) + qaPart('考察知识点', ex.pointHtml) + qaPart('常见错误', ex.mistakeHtml) +
+        '</div></details></div>';
+    });
+
+    let ivHtml = '';
+    (c.interviews || []).forEach(function (iv) {
+      const fus = (iv.followups || []).map(function (q) { return '<li>' + esc(q) + '</li>'; }).join('');
+      ivHtml += '<div class="qa-item"><h3 class="qa-title">' + esc(iv.title) + '</h3>' +
+        '<details class="qa-ans"><summary><span>想好后展开：标准答案 · 关键词 · 考察目的 · 常见错误 · 追问</span></summary><div class="qa-ans-body">' +
+        qaPart('标准答案', iv.answerHtml) + qaPart('回答关键词', iv.keywordsHtml) + qaPart('考察目的', iv.intentHtml) + qaPart('常见错误', iv.mistakeHtml) +
+        '<div class="qa-part"><div class="qa-label">进一步追问</div><ul class="qa-follow">' + fus + '</ul></div>' +
+        '</div></details></div>';
+    });
+
+    let fuHtml = '';
+    (c.followups || []).forEach(function (fu) {
+      fuHtml += '<div class="qa-item qa-sub"><h3 class="qa-title">' + esc(fu.title) + '</h3>' +
+        '<details class="qa-ans"><summary><span>查看追问答案</span></summary><div class="qa-ans-body">' +
+        qaPart('标准答案', fu.answerHtml) + (fu.pointHtml ? qaPart('考察点', fu.pointHtml) : '') +
+        '</div></details></div>';
+    });
+
+    let dcHtml = '';
+    (c.dictations || []).forEach(function (dc) {
+      dcHtml += '<div class="qa-item qa-dict"><h3 class="qa-title">' + esc(dc.title) + '</h3>' +
+        '<div class="qa-q">' + dc.promptHtml + '</div>' +
+        '<details class="qa-ans"><summary><span>写完后再展开：参考答案 · 验收标准</span></summary><div class="qa-ans-body">' +
+        qaPart('参考答案', dc.answerHtml) + qaPart('验收标准', dc.criteriaHtml) + qaPart('常见遗漏', dc.omissionsHtml) +
+        '</div></details></div>';
+    });
+
+    const tocHtml = (c.toc || []).map(function (t) {
+      return '<button type="button" class="tut-toc-item" data-act="tut-jump" data-anchor="' + esc(t.id) + '">' + esc(t.text) + '</button>';
+    }).join('');
+
+    const metaLine = '预计 ' + c.minutes + ' 分钟 · 约 ' + Math.round(c.words / 100) * 100 + ' 字 · ' +
+      (c.exercises || []).length + ' 道练习 · ' + (c.interviews || []).length + ' 道面试题 · ' + (c.followups || []).length + ' 条追问 · ' + (c.dictations || []).length + ' 题默写';
+
+    return '<article class="tut-article" data-ch="' + esc(c.id) + '">' +
+      '<header class="tut-head">' +
+      '<div class="tut-crumb">' + esc(c.modLabel) + ' / ' + esc(c.stageTitle) + '</div>' +
+      '<h1 class="tut-title">' + esc(c.title) + '</h1>' +
+      '<p class="tut-summary">' + esc(c.summary) + '</p>' +
+      '<div class="tut-meta">' + esc(metaLine) + '</div>' +
+      '<div class="tut-actions">' +
+      '<button type="button" class="btn ' + (done ? 'btn-done' : 'btn-primary') + '" data-act="tut-done" data-id="' + esc(c.id) + '">' + (done ? '✓ 已学完（点击取消）' : '✓ 标记本章已学完') + '</button>' +
+      '<button type="button" class="btn ' + (rev ? 'btn-review-on' : 'btn-ghost') + '" data-act="tut-review" data-id="' + esc(c.id) + '">' + (rev ? '↻ 已在复习清单（点击移出）' : '↻ 加入复习清单') + '</button>' +
+      (c.keywords && c.keywords.length ? '<div class="tut-kws">' + c.keywords.map(function (k) { return '<span class="tut-kw">' + esc(k) + '</span>'; }).join('') + '</div>' : '') +
+      '</div></header>' +
+
+      sec(1, '知识点讲解', '<div class="doc-content tut-rich">' + c.knowledgeHtml + '</div>') +
+      sec(2, '必背知识', '<p class="tut-sec-note">这一部分是可以直接背诵的完整表述，建议先读熟再进入代码示例。</p><div class="doc-content tut-rich tut-must">' + c.mustHtml + '</div>', 'tut-sec-must') +
+      sec(3, '完整代码示例', '<p class="tut-sec-note">完整可运行示例，含逐行中文注释、预期输出、执行流程与常见错误；代码块右上角可一键复制。</p><div class="doc-content tut-rich">' + c.codeHtml + '</div>') +
+      sec(4, '本章练习', '<p class="tut-sec-note">先独立作答，再点开「查看标准答案与详细解析」；每道题都给出了标准答案、解析、考察知识点与常见错误。</p>' + exHtml) +
+      sec(5, '本章面试题', '<p class="tut-sec-note">先自己用 30–60 秒口述完整答案，再展开核对标准答案、回答关键词、考察目的、常见错误与追问。</p>' + ivHtml) +
+      sec(6, '面试追问', '<p class="tut-sec-note">面试官通常沿着一个知识点连续追问；每一条追问都配有完整标准答案与考察点。</p>' + fuHtml) +
+      sec(7, '闭卷默写', '<p class="tut-sec-note">先盖住答案，在纸上或编辑器里闭卷写出；写完再展开对照「参考答案 → 验收标准 → 常见遗漏」。</p>' + dcHtml) +
+
+      '<footer class="tut-foot">' +
+      '<div class="tut-foot-actions"><button type="button" class="btn ' + (done ? 'btn-done' : 'btn-primary') + '" data-act="tut-done" data-id="' + esc(c.id) + '">' + (done ? '✓ 已学完（点击取消）' : '✓ 标记本章已学完') + '</button>' +
+      '<button type="button" class="btn ' + (rev ? 'btn-review-on' : 'btn-ghost') + '" data-act="tut-review" data-id="' + esc(c.id) + '">' + (rev ? '↻ 已在复习清单（点击移出）' : '↻ 加入复习清单') + '</button></div>' +
+      tutPager(prev, next) +
+      '<div class="tut-foot-note">来源：docs/tutorial/ · 教程内容为原创编写并配套 Inventory_Manager_test 库存项目场景 · 答案默认折叠，先作答再看</div>' +
+      '</footer></article>';
+  }
+  function renderTutToc(c) {
+    if (!c) {
+      return '<aside class="tut-toc"><div class="code-label">TODAY / 今日安排</div><p class="tut-toc-note">每天从全部章节的面试题库中按日期稳定抽 3 道（同一天刷新不变）。先看问题口述 30–60 秒，再展开对照标准答案、关键词与追问。</p></aside>';
+    }
+    const items = (c.toc || []).map(function (t) {
+      return '<button type="button" class="tut-toc-item" data-act="tut-jump" data-anchor="' + esc(t.id) + '">' + esc(t.text) + '</button>';
+    }).join('');
+    return '<aside class="tut-toc"><div class="code-label">ON THIS PAGE / 本章目录</div><nav class="tut-toc-nav">' + items + '</nav>' +
+      '<p class="tut-toc-tip">提示：答案默认折叠，先作答再展开；右上角「标记已学完 / 加入复习清单」会保存在本机浏览器。</p></aside>';
+  }
+  function renderTutDaily() {
+    const picks = tutDailyPick();
+    let html = '<article class="tut-article tut-daily"><header class="tut-head"><div class="tut-crumb">每日面试题 · ' + esc(tutTodayKey()) + '</div><h1 class="tut-title">今日 3 道面试题</h1><p class="tut-summary">先看问题，自己用 30–60 秒口述完整答案，再展开对照「标准答案 / 回答关键词 / 考察目的 / 常见错误 / 追问」。</p><div class="tut-meta">按日期稳定抽题，同一天刷新不变 · 全部来自教程章节面试题库</div></header>';
+    if (!picks.length) html += '<p class="qa-empty">当前没有可用的面试题数据。</p>';
+    picks.forEach(function (p, i) {
+      const iv = p.iv;
+      const fus = (iv.followups || []).map(function (q) { return '<li>' + esc(q) + '</li>'; }).join('');
+      html += '<div class="qa-item tut-today-q"><div class="tut-today-no">QUESTION ' + (i + 1) + ' / ' + picks.length + '</div>' +
+        '<h3 class="qa-title">' + esc(iv.title) + '</h3>' +
+        '<div class="tut-today-src">来自章节：<button type="button" class="link-btn" data-act="tut-open" data-id="' + esc(p.id) + '">' + esc(p.ch.title) + ' →</button></div>' +
+        '<details class="qa-ans"><summary><span>想好后展开：标准答案 · 关键词 · 考察目的 · 常见错误 · 追问</span></summary><div class="qa-ans-body">' +
+        qaPart('标准答案', iv.answerHtml) + qaPart('回答关键词', iv.keywordsHtml) + qaPart('考察目的', iv.intentHtml) + qaPart('常见错误', iv.mistakeHtml) +
+        '<div class="qa-part"><div class="qa-label">进一步追问</div><ul class="qa-follow">' + fus + '</ul></div>' +
+        '</div></details></div>';
+    });
+    html += '<footer class="tut-foot"><div class="tut-foot-note">每天 2–3 道面试题 · 完整答案 + 追问 · 先口述再看答案</div></footer></article>';
+    return html;
+  }
+  function renderTutorial() {
+    const ids = tutIds();
+    if (!ids.length) {
+      return emptyState('▤', '教程章节尚未生成', '请在项目目录运行 <code>python scripts/build_tutorial.py</code> 生成 data/tutorial.js 后再刷新页面。', '');
+    }
+    const st = tutState();
+    if (!S.tutId || !TUT_CH[S.tutId]) S.tutId = (st.last && TUT_CH[st.last]) ? st.last : ids[0];
+    if (!S.tutDaily && st.last !== S.tutId) { st.last = S.tutId; save(); }
+    const c = TUT_CH[S.tutId];
+    return '<div class="tut-view fade-in">' +
+      '<button type="button" class="tut-menu-btn" data-act="tut-nav-open"><span aria-hidden="true">☰</span> 章节目录</button>' +
+      '<div class="tut-scrim" id="tutScrim" data-act="tut-nav-close"></div>' +
+      renderTutSidebar(ids) +
+      '<div class="tut-main">' + (S.tutDaily ? renderTutDaily() : renderTutChapter(c)) + '</div>' +
+      renderTutToc(S.tutDaily ? null : c) +
+      '</div>';
+  }
+  function openTut(id) {
+    if (!TUT_CH[id]) return;
+    S.tutId = id; S.tutDaily = false;
+    const st = tutState();
+    st.last = id;
+    save();
+    closeTutNav();
+    render();
+    window.scrollTo(0, 0);
+  }
+  function stepTut(delta) {
+    const ids = tutIds();
+    const idx = ids.indexOf(S.tutId);
+    const j = idx + delta;
+    if (j >= 0 && j < ids.length) openTut(ids[j]);
+  }
+  function openTutNav() {
+    const side = document.getElementById('tutSide'), sc = document.getElementById('tutScrim');
+    if (side) side.classList.add('open');
+    if (sc) sc.classList.add('show');
+  }
+  function closeTutNav() {
+    const side = document.getElementById('tutSide'), sc = document.getElementById('tutScrim');
+    if (side) side.classList.remove('open');
+    if (sc) sc.classList.remove('show');
+  }
+  function filterTutTree(q) {
+    const side = document.getElementById('tutSide');
+    if (!side) return;
+    const kw = String(q || '').trim().toLowerCase();
+    let any = false;
+    side.querySelectorAll('.tut-stage').forEach(function (st) {
+      let shown = 0;
+      st.querySelectorAll('.tut-ch').forEach(function (btn) {
+        const hit = !kw || (btn.getAttribute('data-search') || '').indexOf(kw) >= 0;
+        btn.hidden = !hit;
+        if (hit) shown++;
+      });
+      st.hidden = shown === 0;
+      if (kw) st.classList.remove('collapsed');
+      if (shown) any = true;
+    });
+    const empty = document.getElementById('tutSearchEmpty');
+    if (empty) empty.hidden = any || !kw;
+  }
+  function fallbackCopy(text, done) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      if (ok) done(); else toast('复制失败，请手动选择代码复制');
+    } catch (e) { toast('复制失败，请手动选择代码复制'); }
+  }
+  function copyCodeToClipboard(text, btn) {
+    const done = function () {
+      if (!btn) return;
+      const old = btn.getAttribute('data-old') || btn.textContent;
+      btn.setAttribute('data-old', old);
+      btn.textContent = '已复制 ✓'; btn.classList.add('copied');
+      setTimeout(function () { btn.textContent = old; btn.classList.remove('copied'); }, 1500);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text, done); });
+    } else { fallbackCopy(text, done); }
+  }
+
+  /* ============================================================
      主渲染
      ============================================================ */
   function render() {
@@ -1009,6 +1325,7 @@
     switch (S.view) {
       case 'home': html = renderHome(); break;
       case 'practice': html = renderPractice(); break;
+      case 'tutorial': html = renderTutorial(); break;
       case 'docs': html = renderDocs(); break;
       case 'wrong': html = renderList('wrong'); break;
       case 'fav': html = renderList('fav'); break;
@@ -1283,7 +1600,7 @@
       version: 2,
       app: 'python-quiz-room',
       exportedAt: now.toISOString(),
-      data: { rec: DB.rec, fav: DB.fav, mock: DB.mock, codeDrafts: DB.codeDrafts, notes: DB.notes }
+      data: { rec: DB.rec, fav: DB.fav, mock: DB.mock, codeDrafts: DB.codeDrafts, notes: DB.notes, tutorial: DB.tutorial }
     };
     const name = 'python-quiz-room-backup-' + now.getFullYear() + pad2(now.getMonth() + 1) + pad2(now.getDate()) + '-' + pad2(now.getHours()) + pad2(now.getMinutes()) + '.json';
     try {
@@ -1299,12 +1616,13 @@
   // 校验并清洗备份数据：字段白名单 + 类型校验；未知题目、未知字段一律丢弃
   function sanitizeImport(obj) {
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { error: '文件内容不是一个 JSON 对象。' };
-    const keys = ['rec', 'fav', 'mock', 'codeDrafts', 'notes'];
+    const keys = ['rec', 'fav', 'mock', 'codeDrafts', 'notes', 'tutorial'];
     let src = obj;
     if (obj.data && typeof obj.data === 'object' && !Array.isArray(obj.data) && keys.some(function (k) { return k in obj.data; })) src = obj.data;
     if (!keys.some(function (k) { return k in src; })) return { error: '缺少 rec / fav / mock / codeDrafts / notes 字段，这不是本项目的备份文件。' };
-    const out = { rec: {}, fav: {}, mock: [], codeDrafts: {}, notes: {} };
+    const out = { rec: {}, fav: {}, mock: [], codeDrafts: {}, notes: {}, tutorial: { last: '', done: {}, review: {} } };
     let skipped = 0;
+    let tutProvided = false;
     if (src.rec && typeof src.rec === 'object' && !Array.isArray(src.rec)) {
       Object.keys(src.rec).forEach(function (id) {
         if (!QMAP.has(id)) { skipped++; return; }
@@ -1345,12 +1663,28 @@
         if (QMAP.has(id) && typeof src.notes[id] === 'string' && src.notes[id].trim()) out.notes[id] = src.notes[id].slice(0, 4000);
       });
     }
+    // 教程章节进度（v2 追加字段，旧备份没有该字段时保留当前教程进度）
+    if (src.tutorial && typeof src.tutorial === 'object' && !Array.isArray(src.tutorial)) {
+      tutProvided = true;
+      const t = src.tutorial;
+      if (typeof t.last === 'string' && TUT_CH[t.last]) out.tutorial.last = t.last;
+      ['done', 'review'].forEach(function (k) {
+        if (t[k] && typeof t[k] === 'object' && !Array.isArray(t[k])) {
+          Object.keys(t[k]).forEach(function (id) { if (TUT_CH[id] && t[k][id]) out.tutorial[k][id] = 1; });
+        }
+      });
+    } else {
+      const cur = tutState();
+      out.tutorial = { last: cur.last || '', done: Object.assign({}, cur.done), review: Object.assign({}, cur.review) };
+    }
+    const tutTouched = function (k) { return Object.keys(out.tutorial[k]).filter(function (id) { return !!TUT_CH[id]; }); };
     const counts = {
       rec: Object.keys(out.rec).length, fav: Object.keys(out.fav).length, mock: out.mock.length,
-      drafts: Object.keys(out.codeDrafts).length, notes: Object.keys(out.notes).length, skipped: skipped
+      drafts: Object.keys(out.codeDrafts).length, notes: Object.keys(out.notes).length,
+      tutDone: tutTouched('done').length, tutReview: tutTouched('review').length, tutorial: tutProvided, skipped: skipped
     };
-    if (counts.rec + counts.fav + counts.mock + counts.drafts + counts.notes === 0) {
-      return { error: '备份文件中没有可导入的有效记录（题目 ID 不存在或字段不合法）。' };
+    if (counts.rec + counts.fav + counts.mock + counts.drafts + counts.notes + counts.tutDone + counts.tutReview === 0) {
+      return { error: '备份文件中没有可导入的有效记录（题目 ID / 章节 ID 不存在或字段不合法）。' };
     }
     return { data: out, counts: counts };
   }
@@ -1367,11 +1701,13 @@
       if (res.error) { askAlert({ title: '备份文件无效', message: res.error }); return; }
       const c = res.counts;
       const msg = '将恢复：作答记录 ' + c.rec + ' 题 · 收藏 ' + c.fav + ' 题 · 模考 ' + c.mock + ' 次 · 编程草稿 ' + c.drafts + ' 条 · 笔记 ' + c.notes + ' 条' +
-        (c.skipped ? '；另有 ' + c.skipped + ' 条未知或无效记录将被忽略' : '') + '。\n\n导入会覆盖当前浏览器里的学习进度，且无法撤销。建议先把当前进度导出备份。';
+        ' · 教程章节 已学完 ' + c.tutDone + ' / 复习清单 ' + c.tutReview + (c.tutorial ? '' : '（备份不含教程进度，保留当前章节进度）') +
+        (c.skipped ? '；另有 ' + c.skipped + ' 条未知或无效记录将被忽略' : '') + '。\n\n导入会覆盖当前浏览器里的学习进度（含教程章节进度），且无法撤销。建议先把当前进度导出备份。';
       askConfirm({ title: '导入备份并覆盖当前进度？', message: msg, okText: '覆盖并导入', danger: true }).then(function (ok) {
         if (!ok) return;
         flushSave();
-        DB = { rec: res.data.rec, fav: res.data.fav, mock: res.data.mock, codeDrafts: res.data.codeDrafts, notes: res.data.notes };
+        DB = { rec: res.data.rec, fav: res.data.fav, mock: res.data.mock, codeDrafts: res.data.codeDrafts, notes: res.data.notes, tutorial: res.data.tutorial };
+        S.tutId = res.data.tutorial.last || ''; S.tutDaily = false;
         save();
         S.draft = {}; S.revealed = {}; S.session = null;
         S.exam = { phase: 'setup' }; stopExamTimer();
@@ -1472,14 +1808,15 @@
       case 'reset-progress': {
         const ok = await askConfirm({
           title: '重置全部学习进度？',
-          message: '已练记录、错题本、收藏、模考成绩、编程草稿与笔记都会清空，且无法恢复。如果只是想清空错题本，请用错题本页的「清空错题本」。',
+          message: '已练记录、错题本、收藏、模考成绩、编程草稿与笔记、教程章节学习与复习标记都会清空，且无法恢复。如果只是想清空错题本，请用错题本页的「清空错题本」。',
           okText: '全部重置', danger: true
         });
         if (!ok) break;
         if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
-        DB = { rec: {}, fav: {}, mock: [], codeDrafts: {}, notes: {} };
+        DB = { rec: {}, fav: {}, mock: [], codeDrafts: {}, notes: {}, tutorial: { last: '', done: {}, review: {} } };
         save();
         S.session = null; S.draft = {}; S.revealed = {}; S.exam = { phase: 'setup' }; stopExamTimer();
+        S.tutId = ''; S.tutDaily = false;
         S.filter = { mod: '全部', topic: '全部', type: '全部', level: '全部', status: '全部', q: '' };
         toast('学习进度已重置');
         render();
@@ -1534,6 +1871,51 @@
         toast('已移出错题本，历史作答与统计保留');
         break;
       }
+      case 'tut-open':
+        openTut(el.getAttribute('data-id'));
+        break;
+      case 'tut-daily':
+        S.tutDaily = true; closeTutNav(); render(); window.scrollTo(0, 0);
+        break;
+      case 'tut-done': {
+        const id = el.getAttribute('data-id');
+        if (!TUT_CH[id]) break;
+        const ts = tutState();
+        if (ts.done[id]) { delete ts.done[id]; toast('已取消本章「已学完」标记'); }
+        else { ts.done[id] = 1; toast('已标记本章为学完 ✓'); }
+        save(); render();
+        break;
+      }
+      case 'tut-review': {
+        const rid = el.getAttribute('data-id');
+        if (!TUT_CH[rid]) break;
+        const trs = tutState();
+        if (trs.review[rid]) { delete trs.review[rid]; toast('已移出复习清单'); }
+        else { trs.review[rid] = 1; toast('已加入复习清单 ↻'); }
+        save(); render();
+        break;
+      }
+      case 'tut-prev': stepTut(-1); break;
+      case 'tut-next': stepTut(1); break;
+      case 'tut-nav-open': openTutNav(); break;
+      case 'tut-nav-close': closeTutNav(); break;
+      case 'tut-stage-toggle': {
+        const stg = el.closest('.tut-stage');
+        if (stg) {
+          const col = stg.classList.toggle('collapsed');
+          el.setAttribute('aria-expanded', col ? 'false' : 'true');
+        }
+        break;
+      }
+      case 'tut-jump':
+        jumpDocAnchor(el.getAttribute('data-anchor'));
+        break;
+      case 'copy-code': {
+        const box = el.closest('.doc-code');
+        const codeEl = box ? box.querySelector('pre code') : null;
+        if (codeEl) copyCodeToClipboard(codeEl.textContent || '', el);
+        break;
+      }
       case 'open-doc':
         openDoc(el.getAttribute('data-doc'), el.getAttribute('data-anchor') || '');
         break;
@@ -1581,6 +1963,8 @@
   function onInput(e) {
     const t = e.target;
     if (!t || !t.getAttribute) return;
+    // 教程章节树搜索：只隐藏/显示节点，不整页重绘，避免输入框失焦
+    if (t.hasAttribute && t.hasAttribute('data-tut-search')) { filterTutTree(t.value); return; }
     // 编程草稿 / 口述提纲：写入 DB.codeDrafts，300ms 防抖落盘
     if (t.getAttribute('data-work') === 'codeDraft') {
       const qd = currentQ();
@@ -1715,6 +2099,9 @@
       if (view) view.innerHTML = emptyState('⚠', '题库尚未加载', '没有读取到任何题目数据。请确认 data/ 目录下的 part-*.js 分片文件完整，再重新打开 index.html。', '');
       return;
     }
+    // 刷新页面后回到上次阅读的教程章节（访问过学习资料才生效）
+    const tsInit = tutState();
+    if (tsInit.last && TUT_CH[tsInit.last]) { S.view = 'tutorial'; S.tutId = tsInit.last; }
     S.exam = { phase: 'setup' };
     render();
   }
